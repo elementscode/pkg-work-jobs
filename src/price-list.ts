@@ -162,7 +162,9 @@ export function saveService(input: NewService): Service {
   // The id is read once, here, and a value that is not an id is refused
   // before the hook is asked. Every line below uses this one value.
   const id = input.id === undefined ? undefined : sentId(input.id, "service");
-  const stored = id === undefined ? null : named(storedService(id), WorkJobsAction.ManageServices, {}, "service");
+  const stored = id === undefined
+    ? null
+    : named(storedService(id), WorkJobsAction.ManageServices, {}, "service");
 
   authorize(WorkJobsAction.ManageServices);
 

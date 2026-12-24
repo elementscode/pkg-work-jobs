@@ -109,7 +109,9 @@ export function capped(text: unknown, limit: number, sentence: string): string |
 
 /** A part of an address as it is stored: ADDRESS_LIMIT characters at most, or null. */
 export function addressPart(text: unknown): string | null {
-  return capped(text, ADDRESS_LIMIT, `A part of an address is at most ${ADDRESS_LIMIT} characters.`);
+  const sentence = `A part of an address is at most ${ADDRESS_LIMIT} characters.`;
+
+  return capped(text, ADDRESS_LIMIT, sentence);
 }
 
 /**

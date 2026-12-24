@@ -14,7 +14,14 @@ import {
   typed,
 } from "./checks";
 import { jobColumns, lastRank } from "./columns";
-import { About, aboutJob, authorize, reportFinished, reportRequested, requireUser } from "./configure";
+import {
+  About,
+  aboutJob,
+  authorize,
+  reportFinished,
+  reportRequested,
+  requireUser,
+} from "./configure";
 import { storedCrew } from "./crews";
 import {
   CrewStatus,
@@ -285,14 +292,18 @@ function checkedFacts(input: RecordedJob, stored: Job | null): Facts {
   const serviceId = stored !== null && input.serviceId === undefined
     ? stored.serviceId
     : checkedId(input.serviceId, "A job's service");
-  const clientId = input.clientId === undefined ? undefined : checkedId(input.clientId, "A job's customer");
+  const clientId = input.clientId === undefined
+    ? undefined
+    : checkedId(input.clientId, "A job's customer");
   const property = storedProperty(propertyId);
 
   if (property === null || (clientId !== undefined && clientId !== property.clientId)) {
     throw new ValidationError("Choose a property of this customer.");
   }
 
-  if ((stored === null || stored.propertyId !== property.id) && property.status === PropertyStatus.Archived) {
+  const moved = stored === null || stored.propertyId !== property.id;
+
+  if (moved && property.status === PropertyStatus.Archived) {
     throw new ValidationError("An archived property takes no new jobs.");
   }
 
@@ -317,9 +328,14 @@ function checkedFacts(input: RecordedJob, stored: Job | null): Facts {
     propertyId: property.id,
     serviceId: service.id,
     instructions,
-    durationMinutes: stored !== null && !switched ? stored.durationMinutes : service.durationMinutes,
-    priceCents: (stored !== null && !switched ? stored.priceCents : service.priceCents) ?? 0,
+    durationMinutes: service.durationMinutes,
+    priceCents: service.priceCents ?? 0,
   };
+
+  if (stored !== null && !switched) {
+    facts.durationMinutes = stored.durationMinutes;
+    facts.priceCents = stored.priceCents ?? 0;
+  }
 
   if (input.durationMinutes !== undefined) {
     facts.durationMinutes = checkedDuration(input.durationMinutes);
@@ -762,7 +778,9 @@ export function saveJob(input: NewJob): Job {
   // an id is refused before the hook is asked. Every line below uses these
   // values and never the ones the browser sent.
   const sent = sentJob(input);
-  const stored = sent.id === undefined ? null : jobNamed(sent.id, WorkJobsAction.ManageJobs, JobChange.Edit);
+  const stored = sent.id === undefined
+    ? null
+    : jobNamed(sent.id, WorkJobsAction.ManageJobs, JobChange.Edit);
   const change = stored === null ? JobChange.Add : JobChange.Edit;
   let about: About = { change };
 
@@ -934,7 +952,10 @@ export function finishJob(id: string, note: string | null = null): Job {
 
   authorize(WorkJobsAction.Work, { ...aboutJob(stored), change });
 
-  const finished = recordFinish(stored.id, { userId, note: typed(note) === null ? null : checkedNote(note) });
+  const finished = recordFinish(stored.id, {
+    userId,
+    note: typed(note) === null ? null : checkedNote(note),
+  });
 
   return priced(finished, aboutJob(finished));
 }
@@ -984,13 +1005,22 @@ export function requestJob(input: JobRequest): Job {
     throw new ValidationError("Choose a property of this customer.");
   }
 
-  authorize(WorkJobsAction.Request, { clientId: property.clientId, propertyId: property.id, change });
+  authorize(WorkJobsAction.Request, {
+    clientId: property.clientId,
+    propertyId: property.id,
+    change,
+  });
 
   const preferredOn = optionalDay(input.preferredOn, "The preferred day") ?? null;
   const note = typed(input.note) === null ? null : checkedNote(input.note);
 
   return db.tx(() => {
-    const job = addJob({ propertyId: property.id, serviceId, source: JobSource.Request, preferredOn });
+    const job = addJob({
+      propertyId: property.id,
+      serviceId,
+      source: JobSource.Request,
+      preferredOn,
+    });
 
     if (note !== null) {
       recordNote(job.id, userId, note);

@@ -1,5 +1,13 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { TEXT_LIMIT, addressPart, capped, checkedId, checkedName, isId, optionalId } from "./checks";
+import {
+  TEXT_LIMIT,
+  addressPart,
+  capped,
+  checkedId,
+  checkedName,
+  isId,
+  optionalId,
+} from "./checks";
 import { propertyColumns } from "./columns";
 import { authorize, clientOptions, hasClients, requireUser } from "./configure";
 import { NewProperty, Property, PropertyFilter, PropertyStatus, WorkJobsAction } from "./models";
@@ -83,6 +91,9 @@ export function findProperty(id: string): Property {
   return property;
 }
 
+/* An optional field of a property as it is sent or stored. */
+type Given = string | null | undefined;
+
 /* What a property will hold: the input over the stored row, checked. A
    stored property keeps its client. */
 function checkedProperty(
@@ -90,7 +101,7 @@ function checkedProperty(
   stored: Property | null,
 ): Omit<Property, "id" | "createdAt" | "updatedAt"> {
   const status = input.status ?? stored?.status ?? PropertyStatus.Active;
-  const kept = (given: string | null | undefined, held: string | null | undefined): string | null => {
+  const kept = (given: Given, held: Given): string | null => {
     return given === undefined ? held ?? null : addressPart(given);
   };
 
@@ -109,7 +120,7 @@ function checkedProperty(
     : capped(input.accessNote, TEXT_LIMIT, `An access note is at most ${TEXT_LIMIT} characters.`);
 
   return {
-    clientId: stored === null ? checkedId(input.clientId, "A property's customer") : stored.clientId,
+    clientId: stored?.clientId ?? checkedId(input.clientId, "A property's customer"),
     name: checkedName(input.name, "A property"),
     addressLine1,
     addressLine2: kept(input.addressLine2, stored?.addressLine2),
@@ -221,7 +232,10 @@ export function saveProperty(input: NewProperty): Property {
     authorize(WorkJobsAction.ManageProperties, { clientId: client });
     checkClientOffered(client);
   } else {
-    authorize(WorkJobsAction.ManageProperties, { clientId: stored.clientId, propertyId: stored.id });
+    authorize(WorkJobsAction.ManageProperties, {
+      clientId: stored.clientId,
+      propertyId: stored.id,
+    });
   }
 
   // Named fields of what the browser sent, and no other.

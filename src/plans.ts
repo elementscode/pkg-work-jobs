@@ -1,5 +1,13 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { checkedDay, checkedId, checkedPrice, checkedWindow, isId, optionalDay, optionalId } from "./checks";
+import {
+  checkedDay,
+  checkedId,
+  checkedPrice,
+  checkedWindow,
+  isId,
+  optionalDay,
+  optionalId,
+} from "./checks";
 import { planColumns } from "./columns";
 import { About, authorize, requireUser } from "./configure";
 import { storedCrew } from "./crews";
@@ -37,7 +45,10 @@ interface PlanFilter {
  *
  * @server
  */
-export function listPlans(filter: PlanFilter = {}, today: string = localDay(new Date())): PlanRow[] {
+export function listPlans(
+  filter: PlanFilter = {},
+  today: string = localDay(new Date()),
+): PlanRow[] {
   const filters: Sql[] = [sql`true`];
 
   if (filter.propertyId !== undefined) {
@@ -187,10 +198,17 @@ function checkedPlan(input: NewPlan, stored: Plan | null): PlanFacts {
     throw new ValidationError("A plan cannot end before it starts.");
   }
 
+  const propertyId = stored === null
+    ? checkedId(input.propertyId, "A plan's property")
+    : stored.propertyId;
+  const crewId = input.crewId === undefined
+    ? stored?.crewId ?? null
+    : optionalId(input.crewId, "A plan's crew") ?? null;
+
   const facts: PlanFacts = {
-    propertyId: stored === null ? checkedId(input.propertyId, "A plan's property") : stored.propertyId,
+    propertyId,
     serviceId: checkedId(input.serviceId ?? stored?.serviceId, "A plan's service"),
-    crewId: input.crewId === undefined ? stored?.crewId ?? null : optionalId(input.crewId, "A plan's crew") ?? null,
+    crewId,
     everyWeeks: checkedCount(
       input.everyWeeks ?? stored?.everyWeeks ?? 1,
       1,
@@ -273,7 +291,9 @@ function dropComingJobs(planId: string, today: string): void {
    makes none, and a job takes the plan's crew only while that crew is in
    use. */
 function generateForPlan(plan: Plan, throughOn: string): number {
-  const fromOn = plan.generatedThroughOn === null ? plan.startsOn : addDays(plan.generatedThroughOn, 1);
+  const fromOn = plan.generatedThroughOn === null
+    ? plan.startsOn
+    : addDays(plan.generatedThroughOn, 1);
 
   if (throughOn < fromOn) {
     return 0;
@@ -395,7 +415,11 @@ export function generateJobs(throughOn: string): number {
  *
  * @server
  */
-export function recordPlan(input: NewPlan, today: string = localDay(new Date()), newId: string | null = null): Plan {
+export function recordPlan(
+  input: NewPlan,
+  today: string = localDay(new Date()),
+  newId: string | null = null,
+): Plan {
   const day = checkedDay(today, "Today");
 
   return db.tx(() => {
@@ -465,7 +489,11 @@ export function recordPlan(input: NewPlan, today: string = localDay(new Date()),
  *
  * @server
  */
-export function recordPlanStatus(id: string, status: PlanStatus, today: string = localDay(new Date())): Plan {
+export function recordPlanStatus(
+  id: string,
+  status: PlanStatus,
+  today: string = localDay(new Date()),
+): Plan {
   const day = checkedDay(today, "Today");
 
   if (!Object.values(PlanStatus).includes(status)) {
@@ -529,7 +557,9 @@ export function savePlan(input: NewPlan): Plan {
     ? checkedId(input.serviceId, "A plan's service")
     : optionalId(input.serviceId, "A plan's service") ?? undefined;
   const crewId = optionalId(input.crewId, "A plan's crew");
-  const stored = id === undefined ? null : named(storedPlan(id), WorkJobsAction.ManagePlans, {}, "plan");
+  const stored = id === undefined
+    ? null
+    : named(storedPlan(id), WorkJobsAction.ManagePlans, {}, "plan");
   const property = storedProperty(stored?.propertyId ?? sentPropertyId ?? "");
 
   if (property === null) {

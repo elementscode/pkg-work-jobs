@@ -40,7 +40,10 @@ function readCrews(where: Sql): Crew[] {
   return crews.map((crew) => {
     const own = members.filter((member) => member.crewId === crew.id);
 
-    return { ...crew, members: own.map((member) => ({ userId: member.userId, isLead: member.isLead })) };
+    return {
+      ...crew,
+      members: own.map((member) => ({ userId: member.userId, isLead: member.isLead })),
+    };
   });
 }
 
@@ -176,7 +179,11 @@ export function recordCrew(input: NewCrew): Crew {
  *
  * @server
  */
-export function recordCrewMembers(crewId: string, userIds: string[], leadUserId: string | null = null): Crew {
+export function recordCrewMembers(
+  crewId: string,
+  userIds: string[],
+  leadUserId: string | null = null,
+): Crew {
   const ids = [...new Set(userIds.map((id) => checkedId(id, "A crew member")))];
   const lead = leadUserId === null ? null : checkedId(leadUserId, "A crew's lead");
 
@@ -240,7 +247,9 @@ export function saveCrew(input: NewCrew): Crew {
   // The id is read once, here, and a value that is not an id is refused
   // before the hook is asked. Every line below uses this one value.
   const id = input.id === undefined ? undefined : sentId(input.id, "crew");
-  const stored = id === undefined ? null : named(storedCrew(id), WorkJobsAction.ManageCrews, {}, "crew");
+  const stored = id === undefined
+    ? null
+    : named(storedCrew(id), WorkJobsAction.ManageCrews, {}, "crew");
 
   authorize(WorkJobsAction.ManageCrews, { crewId: stored?.id ?? null });
 
@@ -256,7 +265,11 @@ export function saveCrew(input: NewCrew): Crew {
  *
  * @rpc
  */
-export function setCrewMembers(crewId: string, userIds: string[], leadUserId: string | null = null): Crew {
+export function setCrewMembers(
+  crewId: string,
+  userIds: string[],
+  leadUserId: string | null = null,
+): Crew {
   requireUser();
 
   // Every id is read once, here, and a value that is not an id is refused

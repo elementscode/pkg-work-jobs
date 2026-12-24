@@ -1,12 +1,12 @@
 /** What a person can do with the jobs. The app's authorize hook is given one. */
 export enum WorkJobsAction {
-  /** Open the board, a crew's day, the jobs, a job, the properties, the plans, the price list and the crews. */
+  /** Open the board, a crew's day, jobs, properties, plans, the price list and the crews. */
   Read,
 
   /** Add a job, change a job and cancel a job. */
   ManageJobs,
 
-  /** Give a job a crew, a day, a time window and a place in the crew's day: what a drop on the board does. */
+  /** Give a job a crew, a day, a window and a place in its crew's day, as a board drop does. */
   Schedule,
 
   /** Start a job, finish a job and add a note to a job. */

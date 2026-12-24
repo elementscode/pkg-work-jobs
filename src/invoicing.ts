@@ -1,7 +1,21 @@
 import { ValidationError, db } from "@elements/app";
 import { checkedDay, checkedId } from "./checks";
 import { authorize, canCreateInvoice, createInvoice, requireUser } from "./configure";
-import { JobStatus, UninvoicedClient, UninvoicedLine, UninvoicedTotals, WorkJobsAction } from "./models";
+import {
+  JobStatus,
+  UninvoicedClient,
+  UninvoicedLine,
+  UninvoicedTotals,
+  WorkJobsAction,
+} from "./models";
+
+/* What markInvoiced reads of a job before it marks it. */
+interface Markable {
+  id: string;
+  number: number;
+  status: JobStatus;
+  invoiceLineId: string | null;
+}
 
 /**
  * Each client's finished jobs that no invoice has billed: how many, their
@@ -102,7 +116,7 @@ export function markInvoiced(jobIds: string[], invoiceLineId: string): number {
   }
 
   return db.tx(() => {
-    const jobs = db.query<{ id: string; number: number; status: JobStatus; invoiceLineId: string | null }>`
+    const jobs = db.query<Markable>`
       select
         j.id,
         j.number::float8 as number,
@@ -121,7 +135,9 @@ export function markInvoiced(jobIds: string[], invoiceLineId: string): number {
 
     for (const job of jobs) {
       if (job.invoiceLineId !== null) {
-        throw new ValidationError(`Job ${job.number} is already invoiced on invoice line ${job.invoiceLineId}.`);
+        throw new ValidationError(
+          `Job ${job.number} is already invoiced on invoice line ${job.invoiceLineId}.`,
+        );
       }
 
       if (job.status !== JobStatus.Done) {
@@ -182,7 +198,9 @@ export function createInvoiceFor(clientId: string): string {
   authorize(WorkJobsAction.Bill, { clientId: client });
 
   if (!canCreateInvoice()) {
-    throw new ValidationError("This app has no createInvoice hook, so it cannot create an invoice from jobs.");
+    throw new ValidationError(
+      "This app has no createInvoice hook, so it cannot create an invoice from jobs.",
+    );
   }
 
   return db.tx(() => {
@@ -205,7 +223,10 @@ export function createInvoiceFor(clientId: string): string {
 
     // A job left uninvoiced here would be invoiced again by the next call.
     if (!left.empty()) {
-      throw new Error("@elements/work-jobs: the createInvoice hook must mark every job of its lines invoiced with markInvoiced().");
+      throw new Error(
+        "@elements/work-jobs: the createInvoice hook must mark every job of its lines "
+          + "invoiced with markInvoiced().",
+      );
     }
 
     return invoiceId;

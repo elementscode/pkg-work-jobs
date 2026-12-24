@@ -2,7 +2,16 @@ import { ForbiddenError, ValidationError, db, isDeployMachine } from "@elements/
 import { isId } from "./checks";
 import { listCrews, recordCrew, recordCrewMembers } from "./crews";
 import { addJob, recordCancel, recordFinish, recordStart } from "./jobs";
-import { CrewStatus, JobSource, JobStatus, ServiceStatus, addDays, isDay, localDay, weekStart } from "./models";
+import {
+  CrewStatus,
+  JobSource,
+  JobStatus,
+  ServiceStatus,
+  addDays,
+  isDay,
+  localDay,
+  weekStart,
+} from "./models";
 import { recordPlan } from "./plans";
 import { listServices, recordService } from "./price-list";
 import { recordProperty } from "./properties";
@@ -18,7 +27,7 @@ export interface SampleOptions {
   /** The user ids of the people who do the work. They are put in the two sample crews in turn. */
   userIds?: string[];
 
-  /** The day the data is written for, such as "2026-12-24". The server's local day with none given. */
+  /** The day the data is written for, such as "2026-12-24". With none, the server's local day. */
   today?: string;
 }
 
@@ -40,13 +49,51 @@ export interface SampleCounts {
 
 /* An invented price list for a lawn and landscape business. */
 const SERVICES = [
-  { name: "Lawn mowing", description: "Mow, edge and clear the walks.", priceCents: 6500, durationMinutes: 45 },
-  { name: "Hedge trimming", description: "Trim and shape the hedges and haul the cuttings.", priceCents: 12000, durationMinutes: 90 },
-  { name: "Leaf cleanup", description: "Rake and remove the leaves from lawn and beds.", priceCents: 18000, durationMinutes: 120 },
-  { name: "Fertilizing", description: "One application for the season.", priceCents: 9500, durationMinutes: 30 },
-  { name: "Mulch and beds", description: "Weed the beds and lay fresh mulch.", priceCents: 24000, durationMinutes: 180 },
-  { name: "Irrigation check", description: "Run each zone and adjust the heads.", priceCents: 8500, durationMinutes: 60 },
+  {
+    name: "Lawn mowing",
+    description: "Mow, edge and clear the walks.",
+    priceCents: 6500,
+    durationMinutes: 45,
+  },
+  {
+    name: "Hedge trimming",
+    description: "Trim and shape the hedges and haul the cuttings.",
+    priceCents: 12000,
+    durationMinutes: 90,
+  },
+  {
+    name: "Leaf cleanup",
+    description: "Rake and remove the leaves from lawn and beds.",
+    priceCents: 18000,
+    durationMinutes: 120,
+  },
+  {
+    name: "Fertilizing",
+    description: "One application for the season.",
+    priceCents: 9500,
+    durationMinutes: 30,
+  },
+  {
+    name: "Mulch and beds",
+    description: "Weed the beds and lay fresh mulch.",
+    priceCents: 24000,
+    durationMinutes: 180,
+  },
+  {
+    name: "Irrigation check",
+    description: "Run each zone and adjust the heads.",
+    priceCents: 8500,
+    durationMinutes: 60,
+  },
 ];
+
+/* A visit of a sample plan, as `advance` reads it. */
+interface Visit {
+  id: string;
+  scheduledOn: string;
+  startMinute: number | null;
+  durationMinutes: number;
+}
 
 const CREWS = ["North crew", "South crew"];
 
@@ -208,7 +255,7 @@ function instant(day: string, minutes: number): Date {
    today is done, one in eleven of them canceled, and of today's visits a
    third are done and a third in progress. */
 function advance(planIds: string[], today: string, counts: SampleCounts): void {
-  const visits = db.query<{ id: string; scheduledOn: string; startMinute: number | null; durationMinutes: number }>`
+  const visits = db.query<Visit>`
     select
       j.id,
       j.scheduledOn::text as scheduledOn,
@@ -248,9 +295,9 @@ function advance(planIds: string[], today: string, counts: SampleCounts): void {
       return;
     }
 
-    const finishedAt = instant(visit.scheduledOn, (visit.startMinute ?? 540) + visit.durationMinutes);
+    const endMinute = (visit.startMinute ?? 540) + visit.durationMinutes;
 
-    recordFinish(visit.id, { userId: null, at: finishedAt });
+    recordFinish(visit.id, { userId: null, at: instant(visit.scheduledOn, endMinute) });
     counts.done += 1;
   });
 }
@@ -287,7 +334,9 @@ export function sample(options: SampleOptions): SampleCounts {
   const userIds = [...new Set((options.userIds ?? []).filter(isId))];
 
   if (clientIds.length === 0) {
-    throw new ValidationError("The sample data needs the ids of the customers its properties belong to.");
+    throw new ValidationError(
+      "The sample data needs the ids of the customers its properties belong to.",
+    );
   }
 
   const counts: SampleCounts = {

@@ -1,6 +1,13 @@
 import { AuthError, ForbiddenError, db } from "@elements/app";
 import { isId } from "./checks";
-import { ClientOption, Job, UninvoicedLine, UserOption, WorkJobsAction, WorkJobsRequest } from "./models";
+import {
+  ClientOption,
+  Job,
+  UninvoicedLine,
+  UserOption,
+  WorkJobsAction,
+  WorkJobsRequest,
+} from "./models";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.workJobs`.
@@ -334,9 +341,15 @@ export function createInvoice(clientId: string, lines: UninvoicedLine[]): string
 }
 
 /** @server */
-export async function createInvoiceAsync(clientId: string, lines: UninvoicedLine[]): Promise<string> {
+export async function createInvoiceAsync(
+  clientId: string,
+  lines: UninvoicedLine[],
+): Promise<string> {
   if (!hooks.createInvoice) {
-    throw new Error("@elements/work-jobs: createInvoice() needs the createInvoice hook. Check canCreateInvoice() first.");
+    throw new Error(
+      "@elements/work-jobs: createInvoice() needs the createInvoice hook. "
+        + "Check canCreateInvoice() first.",
+    );
   }
 
   return await hooks.createInvoice(clientId, lines);
@@ -368,7 +381,9 @@ export async function reportFinishedAsync(job: Job): Promise<void> {
  * @redirect to=reportRequestedAsync
  */
 export function reportRequested(job: Job): void {
-  throw new Error("@elements/work-jobs: reportRequested() is called through reportRequestedAsync().");
+  throw new Error(
+    "@elements/work-jobs: reportRequested() is called through reportRequestedAsync().",
+  );
 }
 
 /** @server */

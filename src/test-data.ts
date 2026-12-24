@@ -1,16 +1,42 @@
-import { ForbiddenError, uuidv7 } from "@elements/app";
+import { ForbiddenError, Request, Response, uuidv7 } from "@elements/app";
 import { WorkJobsHooks, WorkJobsOptions, configure } from "./configure";
 import { recordCrew, recordCrewMembers } from "./crews";
 import { recordJob } from "./jobs";
-import { ClientOption, Crew, Job, Property, RecordedJob, Service, UserOption, WorkJobsAction } from "./models";
+import {
+  ClientOption,
+  Crew,
+  Job,
+  Property,
+  RecordedJob,
+  Service,
+  UserOption,
+  WorkJobsAction,
+} from "./models";
 import { recordService } from "./price-list";
 import { recordProperty } from "./properties";
 
 /* Invented clients and people for the tests. The ids are fixed so a test
    can name them. */
-export const HARBOR: ClientOption = { id: "11111111-1111-4111-8111-111111111111", name: "Harbor Dental" };
+export const HARBOR: ClientOption = {
+  id: "11111111-1111-4111-8111-111111111111",
+  name: "Harbor Dental",
+};
 
-export const NORTHWIND: ClientOption = { id: "22222222-2222-4222-8222-222222222222", name: "Northwind Supply" };
+export const NORTHWIND: ClientOption = {
+  id: "22222222-2222-4222-8222-222222222222",
+  name: "Northwind Supply",
+};
+
+/* A response nothing reads. */
+export const RESPONSE = {} as unknown as Response;
+
+/** A request with route params and a query, as a page's load function reads it. */
+export function request(
+  params: Record<string, string> = {},
+  query: Record<string, string> = {},
+): Request {
+  return { params, query } as unknown as Request;
+}
 
 export const ADA: UserOption = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Ada Park" };
 
