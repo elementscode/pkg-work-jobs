@@ -1,5 +1,5 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { checkedId, checkedName, isId, optionalId, typed } from "./checks";
+import { TEXT_LIMIT, addressPart, capped, checkedId, checkedName, isId, optionalId } from "./checks";
 import { propertyColumns } from "./columns";
 import { authorize, clientOptions, hasClients, requireUser } from "./configure";
 import { NewProperty, Property, PropertyFilter, PropertyStatus, WorkJobsAction } from "./models";
@@ -85,21 +85,28 @@ export function findProperty(id: string): Property {
 
 /* What a property will hold: the input over the stored row, checked. A
    stored property keeps its client. */
-function checkedProperty(input: NewProperty, stored: Property | null): Omit<Property, "id" | "createdAt" | "updatedAt"> {
+function checkedProperty(
+  input: NewProperty,
+  stored: Property | null,
+): Omit<Property, "id" | "createdAt" | "updatedAt"> {
   const status = input.status ?? stored?.status ?? PropertyStatus.Active;
   const kept = (given: string | null | undefined, held: string | null | undefined): string | null => {
-    return given === undefined ? held ?? null : typed(given);
+    return given === undefined ? held ?? null : addressPart(given);
   };
 
   if (!Object.values(PropertyStatus).includes(status)) {
     throw new ValidationError("A property is active or archived.");
   }
 
-  const addressLine1 = typed(input.addressLine1);
+  const addressLine1 = addressPart(input.addressLine1);
 
   if (addressLine1 === null) {
     throw new ValidationError("A property needs an address.");
   }
+
+  const accessNote = input.accessNote === undefined
+    ? stored?.accessNote ?? null
+    : capped(input.accessNote, TEXT_LIMIT, `An access note is at most ${TEXT_LIMIT} characters.`);
 
   return {
     clientId: stored === null ? checkedId(input.clientId, "A property's customer") : stored.clientId,
@@ -110,7 +117,7 @@ function checkedProperty(input: NewProperty, stored: Property | null): Omit<Prop
     region: kept(input.region, stored?.region),
     postalCode: kept(input.postalCode, stored?.postalCode),
     country: kept(input.country, stored?.country),
-    accessNote: kept(input.accessNote, stored?.accessNote),
+    accessNote,
     status,
   };
 }

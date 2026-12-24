@@ -1,5 +1,5 @@
 import { NotFoundError, ValidationError, db, sql } from "@elements/app";
-import { checkedDuration, checkedName, checkedPrice, isId, typed } from "./checks";
+import { TEXT_LIMIT, capped, checkedDuration, checkedName, checkedPrice, isId } from "./checks";
 import { serviceColumns } from "./columns";
 import { authorize, requireUser } from "./configure";
 import { NewService, Service, ServiceStatus, WorkJobsAction } from "./models";
@@ -58,7 +58,10 @@ export function findService(id: string): Service {
 }
 
 /* What a service will hold: the input over the stored row, checked. */
-function checkedService(input: NewService, stored: Service | null): Omit<Service, "id" | "createdAt" | "updatedAt"> {
+function checkedService(
+  input: NewService,
+  stored: Service | null,
+): Omit<Service, "id" | "createdAt" | "updatedAt"> {
   const status = input.status ?? stored?.status ?? ServiceStatus.Active;
   const priceCents = input.priceCents ?? stored?.priceCents ?? 0;
   const durationMinutes = input.durationMinutes ?? stored?.durationMinutes;
@@ -67,9 +70,13 @@ function checkedService(input: NewService, stored: Service | null): Omit<Service
     throw new ValidationError("A service is active or archived.");
   }
 
+  const description = input.description === undefined
+    ? stored?.description ?? null
+    : capped(input.description, TEXT_LIMIT, `A description is at most ${TEXT_LIMIT} characters.`);
+
   return {
     name: checkedName(input.name, "A service"),
-    description: input.description === undefined ? stored?.description ?? null : typed(input.description),
+    description,
     priceCents: checkedPrice(priceCents),
     durationMinutes: checkedDuration(durationMinutes),
     status,

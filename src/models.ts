@@ -543,9 +543,12 @@ export const HORIZON_WEEKS = 8;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Whether text is a calendar day that exists, written "2026-12-21". */
+/**
+ * Whether text is a calendar day that exists, written "2026-12-21". The
+ * length is checked first, so the expression reads 10 characters at most.
+ */
 export function isDay(text: unknown): text is string {
-  if (typeof text !== "string" || !DAY.test(text)) {
+  if (typeof text !== "string" || text.length !== 10 || !DAY.test(text)) {
     return false;
   }
 

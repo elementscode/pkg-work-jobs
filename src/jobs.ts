@@ -1,5 +1,7 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import {
+  TEXT_LIMIT,
+  capped,
   checkedDay,
   checkedDuration,
   checkedId,
@@ -306,11 +308,15 @@ function checkedFacts(input: RecordedJob, stored: Job | null): Facts {
     throw new ValidationError("An archived service takes no new jobs.");
   }
 
+  const instructions = input.instructions === undefined
+    ? stored?.instructions ?? null
+    : capped(input.instructions, TEXT_LIMIT, `Instructions are at most ${TEXT_LIMIT} characters.`);
+
   const facts: Facts = {
     clientId: property.clientId,
     propertyId: property.id,
     serviceId: service.id,
-    instructions: input.instructions === undefined ? stored?.instructions ?? null : typed(input.instructions),
+    instructions,
     durationMinutes: stored !== null && !switched ? stored.durationMinutes : service.durationMinutes,
     priceCents: (stored !== null && !switched ? stored.priceCents : service.priceCents) ?? 0,
   };

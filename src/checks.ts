@@ -8,14 +8,28 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /* The longest note a job takes, in characters. */
 export const NOTE_LIMIT = 4000;
 
+/* The longest name of a service, a property or a crew, in characters. */
+export const NAME_LIMIT = 200;
+
+/* The longest part of an address, in characters: a street line, a city, a
+   region, a postal code or a country. */
+export const ADDRESS_LIMIT = 200;
+
+/* The longest instructions, access note or description, in characters. */
+export const TEXT_LIMIT = 4000;
+
+/* How many characters the text of a row id has. */
+const ID_LENGTH = 36;
+
 /**
  * Whether a value is the text of a row id. Any other value names no row,
  * and is refused before it reaches the database as a malformed id. The
  * value is not converted: an array, a number, an object and a text with
- * spaces or capitals are not ids.
+ * spaces or capitals are not ids. The length is checked first, so the
+ * expression reads 36 characters at most.
  */
 export function isId(text: unknown): text is string {
-  return typeof text === "string" && ID.test(text);
+  return typeof text === "string" && text.length === ID_LENGTH && ID.test(text);
 }
 
 /** The id, or a ValidationError that says what the id was for. */
@@ -68,16 +82,42 @@ export function optionalDay(text: unknown, what: string): string | null | undefi
   return checkedDay(text, what);
 }
 
-/** What a person typed in an optional text field, or null when it was left empty. */
+/**
+ * What a person typed in an optional text field, or null when it was left
+ * empty.
+ */
 export function typed(text: unknown): string | null {
   const trimmed = typeof text === "string" ? text.trim() : "";
 
   return trimmed === "" ? null : trimmed;
 }
 
-/** What a person typed in a field that must be filled in, or a ValidationError that names the thing. */
+/**
+ * What a person typed in an optional text field, or null when it was left
+ * empty. Text longer than `limit` characters is refused with `sentence`, so
+ * no text a browser sends is stored at any length.
+ */
+export function capped(text: unknown, limit: number, sentence: string): string | null {
+  const trimmed = typed(text);
+
+  if (trimmed !== null && trimmed.length > limit) {
+    throw new ValidationError(sentence);
+  }
+
+  return trimmed;
+}
+
+/** A part of an address as it is stored: ADDRESS_LIMIT characters at most, or null. */
+export function addressPart(text: unknown): string | null {
+  return capped(text, ADDRESS_LIMIT, `A part of an address is at most ${ADDRESS_LIMIT} characters.`);
+}
+
+/**
+ * What a person typed in a field that must be filled in, NAME_LIMIT
+ * characters at most, or a ValidationError that names the thing.
+ */
 export function checkedName(text: unknown, what: string): string {
-  const name = typed(text);
+  const name = capped(text, NAME_LIMIT, `A name is at most ${NAME_LIMIT} characters.`);
 
   if (name === null) {
     throw new ValidationError(`${what} needs a name.`);
