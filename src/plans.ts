@@ -1,0 +1,567 @@
+import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
+import { checkedDay, checkedId, checkedPrice, checkedWindow, isId, optionalDay, optionalId } from "./checks";
+import { planColumns } from "./columns";
+import { About, authorize, requireUser } from "./configure";
+import { storedCrew } from "./crews";
+import {
+  CrewStatus,
+  HORIZON_WEEKS,
+  JobSource,
+  JobStatus,
+  NewPlan,
+  Plan,
+  PlanRow,
+  PlanStatus,
+  PropertyStatus,
+  ServiceStatus,
+  WorkJobsAction,
+  addDays,
+  localDay,
+  planDays,
+  weekdayOf,
+} from "./models";
+import { storedService } from "./price-list";
+import { storedProperty } from "./properties";
+import { named, priced, sentId } from "./viewer";
+
+/* Which plans a list holds. */
+interface PlanFilter {
+  propertyId?: string;
+  status?: PlanStatus;
+}
+
+/**
+ * The plans that pass a filter, each with the names of its property, its
+ * service and its crew, its price, and the day of its next visit from
+ * `today` on. The plans of a property are together, by the property's name.
+ *
+ * @server
+ */
+export function listPlans(filter: PlanFilter = {}, today: string = localDay(new Date())): PlanRow[] {
+  const filters: Sql[] = [sql`true`];
+
+  if (filter.propertyId !== undefined) {
+    filters.push(sql`pl.propertyId = ${checkedId(filter.propertyId, "A property")}`);
+  }
+
+  if (filter.status !== undefined) {
+    filters.push(sql`pl.status = ${filter.status}`);
+  }
+
+  return db.query<PlanRow>`
+    select
+      ${planColumns()},
+      p.name as propertyName,
+      p.addressLine1,
+      s.name as serviceName,
+      c.name as crewName,
+      (
+        select min(j.scheduledOn)::text
+        from workJobs.jobs j
+        where
+          j.planId = pl.id
+          and j.scheduledOn >= ${checkedDay(today, "Today")}::date
+          and j.status <> ${JobStatus.Canceled}
+      ) as nextOn
+    from workJobs.plans pl
+    join workJobs.properties p on p.id = pl.propertyId
+    join workJobs.services s on s.id = pl.serviceId
+    left join workJobs.crews c on c.id = pl.crewId
+    where ${sql.join(filters, sql` and `)}
+    order by
+      lower(p.name),
+      pl.createdAt,
+      pl.id
+  `.all();
+}
+
+/**
+ * The plan with an id, with its price, or null when no plan has the id.
+ *
+ * @server
+ */
+export function storedPlan(id: string): Plan | null {
+  if (!isId(id)) {
+    return null;
+  }
+
+  return db.query<Plan>`
+    select ${planColumns()}
+    from workJobs.plans pl
+    join workJobs.properties p on p.id = pl.propertyId
+    where pl.id = ${id}
+  `.first() ?? null;
+}
+
+/**
+ * The plan with an id, with its price. It throws a NotFoundError when no
+ * plan has the id.
+ *
+ * @server
+ */
+export function findPlan(id: string): Plan {
+  const plan = storedPlan(id);
+
+  if (plan === null) {
+    throw new NotFoundError("No plan has that id.");
+  }
+
+  return plan;
+}
+
+/* What a plan holds that a person sets. */
+type PlanFacts = Omit<Plan, "id" | "createdAt" | "updatedAt" | "clientId" | "status" | "generatedThroughOn" | "priceCents"> & {
+  priceCents: number;
+};
+
+/* A whole number from low to high, or a ValidationError with a sentence. */
+function checkedCount(value: unknown, low: number, high: number, sentence: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < low || value > high) {
+    throw new ValidationError(sentence);
+  }
+
+  return value;
+}
+
+/* The property a new plan is at and the service of a plan, which must be
+   stored, and in use when the plan takes them now. */
+function checkPlanTakes(facts: PlanFacts, stored: Plan | null): number {
+  const property = storedProperty(facts.propertyId);
+
+  if (property === null) {
+    throw new ValidationError("No property has that id.");
+  }
+
+  if (stored === null && property.status === PropertyStatus.Archived) {
+    throw new ValidationError("An archived property takes no new jobs.");
+  }
+
+  const service = storedService(facts.serviceId);
+
+  if (service === null) {
+    throw new ValidationError("No service has that id.");
+  }
+
+  if (stored?.serviceId !== service.id && service.status === ServiceStatus.Archived) {
+    throw new ValidationError("An archived service takes no new jobs.");
+  }
+
+  if (facts.crewId !== null && facts.crewId !== stored?.crewId) {
+    const crew = storedCrew(facts.crewId);
+
+    if (crew === null) {
+      throw new ValidationError("No crew has that id.");
+    }
+
+    if (crew.status === CrewStatus.Archived) {
+      throw new ValidationError("An archived crew takes no jobs.");
+    }
+  }
+
+  return service.priceCents ?? 0;
+}
+
+/* What a plan will hold: the input over the stored row, checked. A stored
+   plan keeps its property. A new plan, and a plan whose service changes,
+   takes the service's price unless the input gives one. */
+function checkedPlan(input: NewPlan, stored: Plan | null): PlanFacts {
+  const startsOn = checkedDay(input.startsOn ?? stored?.startsOn, "A plan's first day");
+  const endsOn = input.endsOn === undefined
+    ? stored?.endsOn ?? null
+    : optionalDay(input.endsOn, "A plan's last day") ?? null;
+  const window = checkedWindow(
+    input.startMinute === undefined ? stored?.startMinute : input.startMinute,
+    input.endMinute === undefined ? stored?.endMinute : input.endMinute,
+  );
+
+  if (endsOn !== null && endsOn < startsOn) {
+    throw new ValidationError("A plan cannot end before it starts.");
+  }
+
+  const facts: PlanFacts = {
+    propertyId: stored === null ? checkedId(input.propertyId, "A plan's property") : stored.propertyId,
+    serviceId: checkedId(input.serviceId ?? stored?.serviceId, "A plan's service"),
+    crewId: input.crewId === undefined ? stored?.crewId ?? null : optionalId(input.crewId, "A plan's crew") ?? null,
+    everyWeeks: checkedCount(
+      input.everyWeeks ?? stored?.everyWeeks ?? 1,
+      1,
+      52,
+      "A plan repeats every 1 to 52 weeks.",
+    ),
+    weekday: checkedCount(
+      input.weekday ?? stored?.weekday ?? weekdayOf(startsOn),
+      1,
+      7,
+      "A plan's weekday is a number from 1 for Monday to 7 for Sunday.",
+    ),
+    startMinute: window.startMinute,
+    endMinute: window.endMinute,
+    startsOn,
+    endsOn,
+    priceCents: stored?.priceCents ?? 0,
+  };
+
+  const servicePrice = checkPlanTakes(facts, stored);
+
+  if (stored === null || stored.serviceId !== facts.serviceId) {
+    facts.priceCents = servicePrice;
+  }
+
+  if (input.priceCents !== undefined) {
+    facts.priceCents = checkedPrice(input.priceCents);
+  }
+
+  return facts;
+}
+
+/* Whether what a person set of a plan differs from the stored plan. */
+function differs(facts: PlanFacts, stored: Plan): boolean {
+  return facts.serviceId !== stored.serviceId
+    || facts.crewId !== stored.crewId
+    || facts.everyWeeks !== stored.everyWeeks
+    || facts.weekday !== stored.weekday
+    || facts.startMinute !== stored.startMinute
+    || facts.endMinute !== stored.endMinute
+    || facts.startsOn !== stored.startsOn
+    || facts.endsOn !== stored.endsOn
+    || facts.priceCents !== stored.priceCents;
+}
+
+/* Takes away a plan's visits after `today` that are still only scheduled,
+   and sets the plan to make its jobs again from the day after `today`. A
+   visit that was started, finished, canceled or unscheduled stays. */
+function dropComingJobs(planId: string, today: string): void {
+  db.query`
+    delete from workJobs.jobs j
+    where
+      j.planId = ${planId}
+      and j.status = ${JobStatus.Scheduled}
+      and j.scheduledOn > ${today}::date
+  `;
+
+  db.query`
+    update workJobs.plans pl
+    set generatedThroughOn = ${today}::date
+    where
+      pl.id = ${planId}
+      and pl.generatedThroughOn > ${today}::date
+  `;
+}
+
+/* Makes a plan's jobs from the day after the last day they were made
+   through, up to throughOn, and returns how many it made. A day that has a
+   job of the plan is skipped. A plan whose property or service is archived
+   makes none, and a job takes the plan's crew only while that crew is in
+   use. */
+function generateForPlan(plan: Plan, throughOn: string): number {
+  const fromOn = plan.generatedThroughOn === null ? plan.startsOn : addDays(plan.generatedThroughOn, 1);
+
+  if (throughOn < fromOn) {
+    return 0;
+  }
+
+  const days = planDays(plan, fromOn, throughOn);
+  let made = 0;
+
+  if (days.length > 0) {
+    made = db.query<{ id: string }>`
+      insert into workJobs.jobs (
+        clientId,
+        propertyId,
+        serviceId,
+        planId,
+        source,
+        scheduledOn,
+        startMinute,
+        endMinute,
+        durationMinutes,
+        crewId,
+        boardRank,
+        status,
+        priceCents
+      )
+      select
+        p.clientId,
+        p.id,
+        s.id,
+        pl.id,
+        ${JobSource.Plan},
+        visit.visitOn,
+        pl.startMinute,
+        pl.endMinute,
+        s.durationMinutes,
+        c.id,
+        (
+          select coalesce(max(o.boardRank), 0) + 1
+          from workJobs.jobs o
+          where
+            o.scheduledOn = visit.visitOn
+            and o.crewId is not distinct from c.id
+        ),
+        ${JobStatus.Scheduled},
+        pl.priceCents
+      from workJobs.plans pl
+      join workJobs.properties p
+        on p.id = pl.propertyId
+        and p.status = ${PropertyStatus.Active}
+      join workJobs.services s
+        on s.id = pl.serviceId
+        and s.status = ${ServiceStatus.Active}
+      left join workJobs.crews c
+        on c.id = pl.crewId
+        and c.status = ${CrewStatus.Active}
+      cross join (
+        select given.visitOn::date as visitOn
+        from unnest(${days}::text[]) as given(visitOn)
+      ) visit
+      where
+        pl.id = ${plan.id}
+        and pl.status = ${PlanStatus.Active}
+      on conflict do nothing
+      returning id
+    `.length;
+  }
+
+  db.query`
+    update workJobs.plans pl
+    set generatedThroughOn = ${throughOn}::date
+    where
+      pl.id = ${plan.id}
+      and (pl.generatedThroughOn is null or pl.generatedThroughOn < ${throughOn}::date)
+  `;
+
+  return made;
+}
+
+/**
+ * Makes each active plan's jobs up to a day, and returns how many jobs it
+ * made. A day that already has a job of the plan is skipped, so a second
+ * run makes nothing, and each plan records the day its jobs were made
+ * through. A paused or ended plan makes none. An app runs it each morning
+ * through GenerateJobsJob.
+ *
+ * @server
+ */
+export function generateJobs(throughOn: string): number {
+  const through = checkedDay(throughOn, "The last day");
+
+  const plans = db.query<Plan>`
+    select ${planColumns()}
+    from workJobs.plans pl
+    join workJobs.properties p on p.id = pl.propertyId
+    where
+      pl.status = ${PlanStatus.Active}
+      and pl.startsOn <= ${through}::date
+      and (pl.generatedThroughOn is null or pl.generatedThroughOn < ${through}::date)
+    order by pl.id
+  `.all();
+
+  let made = 0;
+
+  for (const plan of plans) {
+    made += db.tx(() => generateForPlan(plan, through));
+  }
+
+  return made;
+}
+
+/**
+ * Adds a plan, or with an id changes it, with no access check, and makes
+ * its jobs for the next 8 weeks from `today`. An app calls it from a seed
+ * or its own code. A stored plan keeps its property, and in a change a
+ * field left out keeps its value. A change to a stored plan takes away the
+ * plan's visits after `today` that are still only scheduled and makes them
+ * again as the plan now says. newId is the id a new plan gets, and null
+ * lets the database give one. The plan is returned with its price.
+ *
+ * @server
+ */
+export function recordPlan(input: NewPlan, today: string = localDay(new Date()), newId: string | null = null): Plan {
+  const day = checkedDay(today, "Today");
+
+  return db.tx(() => {
+    const stored = input.id === undefined ? null : findPlan(input.id);
+    const facts = checkedPlan(input, stored);
+    let id = stored?.id ?? "";
+
+    if (stored === null) {
+      id = db.query<{ id: string }>`
+        insert into workJobs.plans (
+          id,
+          propertyId,
+          serviceId,
+          crewId,
+          everyWeeks,
+          weekday,
+          startMinute,
+          endMinute,
+          startsOn,
+          endsOn,
+          priceCents
+        ) values (
+          coalesce(${newId}::uuid, uuidGenerateV7()),
+          ${facts.propertyId},
+          ${facts.serviceId},
+          ${facts.crewId}::uuid,
+          ${facts.everyWeeks}::int,
+          ${facts.weekday}::int,
+          ${facts.startMinute}::int,
+          ${facts.endMinute}::int,
+          ${facts.startsOn}::date,
+          ${facts.endsOn}::date,
+          ${facts.priceCents}::bigint
+        )
+        returning id
+      `.firstOrThrow().id;
+    } else if (differs(facts, stored)) {
+      db.query`
+        update workJobs.plans pl
+        set
+          serviceId = ${facts.serviceId},
+          crewId = ${facts.crewId}::uuid,
+          everyWeeks = ${facts.everyWeeks}::int,
+          weekday = ${facts.weekday}::int,
+          startMinute = ${facts.startMinute}::int,
+          endMinute = ${facts.endMinute}::int,
+          startsOn = ${facts.startsOn}::date,
+          endsOn = ${facts.endsOn}::date,
+          priceCents = ${facts.priceCents}::bigint
+        where pl.id = ${stored.id}
+      `;
+
+      dropComingJobs(stored.id, day);
+    }
+
+    generateForPlan(findPlan(id), addDays(day, HORIZON_WEEKS * 7));
+
+    return findPlan(id);
+  });
+}
+
+/**
+ * Sets a plan's status with no access check. A plan that is paused or
+ * ended loses its visits after `today` that are still only scheduled. A
+ * plan that is made active again gets its jobs for the next 8 weeks from
+ * `today`. The plan is returned with its price.
+ *
+ * @server
+ */
+export function recordPlanStatus(id: string, status: PlanStatus, today: string = localDay(new Date())): Plan {
+  const day = checkedDay(today, "Today");
+
+  if (!Object.values(PlanStatus).includes(status)) {
+    throw new ValidationError("A plan is active, paused or ended.");
+  }
+
+  return db.tx(() => {
+    const stored = findPlan(id);
+
+    db.query`
+      update workJobs.plans pl
+      set status = ${status}
+      where pl.id = ${stored.id}
+    `;
+
+    if (status === PlanStatus.Active) {
+      // A plan that makes jobs again makes none for the days it was off.
+      db.query`
+        update workJobs.plans pl
+        set generatedThroughOn = ${day}::date
+        where
+          pl.id = ${stored.id}
+          and pl.generatedThroughOn < ${day}::date
+      `;
+
+      generateForPlan(findPlan(stored.id), addDays(day, HORIZON_WEEKS * 7));
+    } else {
+      dropComingJobs(stored.id, day);
+    }
+
+    return findPlan(stored.id);
+  });
+}
+
+/* What a request about a plan at a property is about. */
+function aboutPlan(clientId: string, propertyId: string, crewId: string | null): About {
+  return { clientId, propertyId, crewId };
+}
+
+/**
+ * Adds a recurring plan, or with an id changes it, and makes the plan's
+ * jobs for the next 8 weeks, as recordPlan does. It needs the ManagePlans
+ * action, asked about the plan's stored property and that property's
+ * client. A priceCents also needs the Bill action. With none, a new plan,
+ * and a plan whose service changes, takes the service's price. A caller
+ * without the Bill action gets the plan back with a null priceCents.
+ *
+ * @rpc
+ */
+export function savePlan(input: NewPlan): Plan {
+  requireUser();
+
+  // Every id the browser sent is read once, here, and a value that is not
+  // an id is refused before the hook is asked. Every line below uses these
+  // values and never the ones the browser sent.
+  const id = input.id === undefined ? undefined : sentId(input.id, "plan");
+  const sentPropertyId = id === undefined
+    ? checkedId(input.propertyId, "A plan's property")
+    : optionalId(input.propertyId, "A plan's property") ?? undefined;
+  const serviceId = id === undefined
+    ? checkedId(input.serviceId, "A plan's service")
+    : optionalId(input.serviceId, "A plan's service") ?? undefined;
+  const crewId = optionalId(input.crewId, "A plan's crew");
+  const stored = id === undefined ? null : named(storedPlan(id), WorkJobsAction.ManagePlans, {}, "plan");
+  const property = storedProperty(stored?.propertyId ?? sentPropertyId ?? "");
+
+  if (property === null) {
+    authorize(WorkJobsAction.ManagePlans);
+
+    throw new ValidationError("No property has that id.");
+  }
+
+  const about = aboutPlan(property.clientId, property.id, stored?.crewId ?? null);
+
+  authorize(WorkJobsAction.ManagePlans, about);
+
+  const priceCents = input.priceCents ?? undefined;
+
+  if (priceCents !== undefined && priceCents !== stored?.priceCents) {
+    authorize(WorkJobsAction.Bill, about);
+  }
+
+  // Named fields of what the browser sent, and no other.
+  const saved = recordPlan({
+    id: stored?.id,
+    propertyId: property.id,
+    serviceId,
+    crewId,
+    everyWeeks: input.everyWeeks ?? undefined,
+    weekday: input.weekday ?? undefined,
+    startMinute: input.startMinute,
+    endMinute: input.endMinute,
+    startsOn: input.startsOn ?? undefined,
+    endsOn: input.endsOn,
+    priceCents,
+  });
+
+  return priced(saved, about);
+}
+
+/**
+ * Pauses, resumes or ends a plan, as recordPlanStatus does. It needs the
+ * ManagePlans action, asked about the plan's stored property and that
+ * property's client. A caller without the Bill action gets the plan back
+ * with a null priceCents.
+ *
+ * @rpc
+ */
+export function setPlanStatus(id: string, status: PlanStatus): Plan {
+  requireUser();
+
+  const stored = named(storedPlan(sentId(id, "plan")), WorkJobsAction.ManagePlans, {}, "plan");
+  const about = aboutPlan(stored.clientId, stored.propertyId, stored.crewId);
+
+  authorize(WorkJobsAction.ManagePlans, about);
+
+  return priced(recordPlanStatus(stored.id, status), about);
+}

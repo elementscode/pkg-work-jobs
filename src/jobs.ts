@@ -359,11 +359,12 @@ function checkCrewTakesJobs(crewId: string): void {
  * Adds a job with no access check. Its client is its property's client. A
  * job with a scheduledOn is scheduled and one without is unscheduled, and
  * it goes last in its crew's day. With no priceCents and no
- * durationMinutes it takes its service's.
+ * durationMinutes it takes its service's. newId is the id the job gets,
+ * and null lets the database give one.
  *
  * @server
  */
-export function addJob(input: RecordedJob): Job {
+export function addJob(input: RecordedJob, newId: string | null = null): Job {
   const facts = checkedFacts(input, null);
   const scheduledOn = optionalDay(input.scheduledOn, "A job's day") ?? null;
   const preferredOn = optionalDay(input.preferredOn, "The preferred day") ?? null;
@@ -382,6 +383,7 @@ export function addJob(input: RecordedJob): Job {
 
   return db.query<Job>`
     insert into workJobs.jobs as j (
+      id,
       clientId,
       propertyId,
       serviceId,
@@ -398,6 +400,7 @@ export function addJob(input: RecordedJob): Job {
       instructions,
       priceCents
     ) values (
+      coalesce(${newId}::uuid, uuidGenerateV7()),
       ${facts.clientId},
       ${facts.propertyId},
       ${facts.serviceId},

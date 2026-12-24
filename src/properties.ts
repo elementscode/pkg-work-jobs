@@ -118,11 +118,12 @@ function checkedProperty(input: NewProperty, stored: Property | null): Omit<Prop
 /**
  * Adds a property, or with an id changes it, with no access check. An app
  * calls it from a seed or a job. A stored property keeps its client, and in
- * a change a field left out keeps its value.
+ * a change a field left out keeps its value. newId is the id a new
+ * property gets, and null lets the database give one.
  *
  * @server
  */
-export function recordProperty(input: NewProperty): Property {
+export function recordProperty(input: NewProperty, newId: string | null = null): Property {
   return db.tx(() => {
     const stored = input.id === undefined ? null : findProperty(input.id);
     const property = checkedProperty(input, stored);
@@ -130,6 +131,7 @@ export function recordProperty(input: NewProperty): Property {
     if (stored === null) {
       return db.query<Property>`
         insert into workJobs.properties as p (
+          id,
           clientId,
           name,
           addressLine1,
@@ -141,6 +143,7 @@ export function recordProperty(input: NewProperty): Property {
           accessNote,
           status
         ) values (
+          coalesce(${newId}::uuid, uuidGenerateV7()),
           ${property.clientId},
           ${property.name},
           ${property.addressLine1},
