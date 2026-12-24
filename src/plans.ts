@@ -238,7 +238,10 @@ function differs(facts: PlanFacts, stored: Plan): boolean {
 
 /* Takes away a plan's visits after `today` that are still only scheduled,
    and sets the plan to make its jobs again from the day after `today`. A
-   visit that was started, finished, canceled or unscheduled stays. */
+   visit that was started, finished, canceled or unscheduled stays. So does
+   a visit that holds something a person or an invoice put on it: a note, a
+   start or an invoice line. Such a job is left as it is, and the plan makes
+   no second job for its day. */
 function dropComingJobs(planId: string, today: string): void {
   db.query`
     delete from workJobs.jobs j
@@ -246,6 +249,13 @@ function dropComingJobs(planId: string, today: string): void {
       j.planId = ${planId}
       and j.status = ${JobStatus.Scheduled}
       and j.scheduledOn > ${today}::date
+      and j.startedAt is null
+      and j.invoiceLineId is null
+      and not exists (
+        select 1
+        from workJobs.jobNotes n
+        where n.jobId = j.id
+      )
   `;
 
   db.query`
