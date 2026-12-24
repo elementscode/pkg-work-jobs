@@ -1,0 +1,44 @@
+{
+  name: "@elements/work-jobs",
+  description: "Jobs at customers' properties for a field service business: a price list, crews, recurring plans, a live dispatch board, a crew's day on a phone, and finished jobs turned into invoice lines.",
+  keywords: ["job scheduling", "dispatch", "field service", "lawn care", "landscaping", "recurring visits", "crews", "work orders"],
+  version: "0.1.0",
+
+  package: {
+    peerDependencies: {
+      "@elements/app": ">=0.35.0",
+      "@elements/ui": ">=0.30.0",
+    },
+
+    local: ["@elements/*"],
+  },
+
+  resolve: {
+    imports: {
+      "#config": "./config.jsoc",
+      "#fs": {
+        browser: "./src/empty.browser.ts",
+        default: "fs",
+      },
+    },
+
+    exports: {
+      ".": "./src/index.ts",
+      "./models": {
+        browser: "./src/models.ts",
+        default: "./src/models.ts",
+      },
+    },
+  },
+
+  database: {
+    name: "workjobs",
+    host: env("DB_HOST", "127.0.0.1"),
+    port: env("DB_PORT", 5433),
+    user: env("DB_USER", "postgres"),
+    password: env("DB_PASSWORD", ""),
+    default: env("DB_DEFAULT", ""),
+    ssl: env("DB_SSL", ""),
+    sslRootCert: env("DB_SSL_ROOT_CERT", ""),
+  },
+}
