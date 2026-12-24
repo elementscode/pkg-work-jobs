@@ -109,13 +109,27 @@ function sampleId(kind: number, n: number): string {
 
 /* The ids among `ids` that a table already has a row for. */
 function have(table: "properties" | "plans" | "jobs", ids: string[]): Set<string> {
-  const rows = {
-    properties: () => db.query<{ id: string }>`select p.id from workJobs.properties p where p.id = any(${ids}::uuid[])`,
-    plans: () => db.query<{ id: string }>`select pl.id from workJobs.plans pl where pl.id = any(${ids}::uuid[])`,
-    jobs: () => db.query<{ id: string }>`select j.id from workJobs.jobs j where j.id = any(${ids}::uuid[])`,
-  };
+  const stored = db.query<{ id: string }>`
+    select p.id
+    from workJobs.properties p
+    where
+      ${table} = 'properties'
+      and p.id = any(${ids}::uuid[])
+    union all
+    select pl.id
+    from workJobs.plans pl
+    where
+      ${table} = 'plans'
+      and pl.id = any(${ids}::uuid[])
+    union all
+    select j.id
+    from workJobs.jobs j
+    where
+      ${table} = 'jobs'
+      and j.id = any(${ids}::uuid[])
+  `.all();
 
-  return new Set(rows[table]().all().map((row) => row.id));
+  return new Set(stored.map((row) => row.id));
 }
 
 /* Writes the services of the sample price list a business does not have
@@ -234,7 +248,9 @@ function advance(planIds: string[], today: string, counts: SampleCounts): void {
       return;
     }
 
-    recordFinish(visit.id, { userId: null, at: instant(visit.scheduledOn, (visit.startMinute ?? 540) + visit.durationMinutes) });
+    const finishedAt = instant(visit.scheduledOn, (visit.startMinute ?? 540) + visit.durationMinutes);
+
+    recordFinish(visit.id, { userId: null, at: finishedAt });
     counts.done += 1;
   });
 }

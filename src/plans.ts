@@ -110,9 +110,18 @@ export function findPlan(id: string): Plan {
 }
 
 /* What a plan holds that a person sets. */
-type PlanFacts = Omit<Plan, "id" | "createdAt" | "updatedAt" | "clientId" | "status" | "generatedThroughOn" | "priceCents"> & {
+interface PlanFacts {
+  propertyId: string;
+  serviceId: string;
+  crewId: string | null;
+  everyWeeks: number;
+  weekday: number;
+  startMinute: number | null;
+  endMinute: number | null;
+  startsOn: string;
+  endsOn: string | null;
   priceCents: number;
-};
+}
 
 /* A whole number from low to high, or a ValidationError with a sentence. */
 function checkedCount(value: unknown, low: number, high: number, sentence: string): number {
