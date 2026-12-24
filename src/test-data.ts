@@ -66,6 +66,15 @@ export function allowOnly(actions: WorkJobsAction[], fns: WorkJobsHooks = {}): v
   });
 }
 
+/**
+ * The id of a user no other call returns. A person is in one crew, so a
+ * test that puts a person in a crew uses one of its own: two test files
+ * that put the same person in a crew at once would wait on each other.
+ */
+export function person(): string {
+  return uuidv7();
+}
+
 /** Text no other call returns, for a column that holds one row of a value. */
 export function unique(word: string): string {
   return `${word} ${uuidv7().slice(-12)}`;

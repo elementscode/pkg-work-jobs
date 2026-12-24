@@ -149,16 +149,18 @@ export const liveJobs: LiveTable<LiveJob> = new LiveTable<LiveJob>({
   fields: ["boardDay", "boardWeek", "crewId"],
   select: (partition) => liveSelect(ofView(partition as Partial<LiveJob>)),
 
-  insert: () => {
-    throw new ForbiddenError();
-  },
-
+  insert: () => refuseWrite(),
   update: (item) => moveOnBoard(item),
-
-  delete: () => {
-    throw new ForbiddenError();
-  },
+  delete: () => refuseWrite(),
 });
+
+/* No job is added or deleted through a view, whoever asks. Nobody signed in
+   gets the error of a missing sign-in, as from every other entry point. */
+function refuseWrite(): never {
+  requireUser();
+
+  throw new ForbiddenError();
+}
 
 /**
  * A live view of the jobs of one day, for the board: every crew's jobs and

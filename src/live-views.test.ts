@@ -3,7 +3,7 @@ import { recordCrewMembers } from "./crews";
 import { findJob, recordCancel } from "./jobs";
 import { boardDayView, boardWeekView, crewDayView, jobView, liveJobs } from "./live";
 import { JobStatus, LiveJob, UNSCHEDULED } from "./models";
-import { ADA, crew, ground, job, setUp } from "./test-data";
+import { crew, ground, job, person, setUp } from "./test-data";
 
 /* Days no other test file uses, so a view of one holds this file's jobs
    alone. 2031-03-03 is a Monday. */
@@ -128,7 +128,9 @@ test("live views", () => {
   });
 
   test("a view opened on a day and a crew holds that crew's jobs of the day", () => {
-    setUp();
+    const me = person();
+
+    setUp({ currentUserId: () => me });
 
     const made = ground();
     const south = crew("South");
@@ -143,7 +145,7 @@ test("live views", () => {
     // The crew's day is opened on the crew of the current user, read on the server.
     equal(crewDayView(MONDAY), null, "a person in no crew has no crew day");
 
-    recordCrewMembers(made.crew.id, [ADA.id]);
+    recordCrewMembers(made.crew.id, [me]);
 
     equal(numbers(crewDayView(MONDAY) ?? []), [ours.number]);
   });
