@@ -1,0 +1,994 @@
+import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
+import {
+  checkedDay,
+  checkedDuration,
+  checkedId,
+  checkedNote,
+  checkedPrice,
+  checkedWindow,
+  isId,
+  optionalDay,
+  optionalId,
+  typed,
+} from "./checks";
+import { jobColumns, lastRank } from "./columns";
+import { About, aboutJob, authorize, reportFinished, reportRequested, requireUser } from "./configure";
+import { storedCrew } from "./crews";
+import {
+  CrewStatus,
+  DayCount,
+  Job,
+  JobChange,
+  JobFilter,
+  JobNote,
+  JobRequest,
+  JobRow,
+  JobSchedule,
+  JobSource,
+  JobStatus,
+  NewJob,
+  Paged,
+  PropertyStatus,
+  RecordedJob,
+  ServiceStatus,
+  WorkJobsAction,
+} from "./models";
+import { storedService } from "./price-list";
+import { storedProperty } from "./properties";
+import { named, priced, sentId } from "./viewer";
+
+/* The jobs a where clause keeps, each with the names a list shows. tail is
+   an order and a limit. */
+function selectJobs(where: Sql, tail: Sql = sql``): Sql {
+  return sql`
+    select
+      ${jobColumns()},
+      p.name as propertyName,
+      p.addressLine1,
+      p.city,
+      s.name as serviceName,
+      c.name as crewName
+    from workJobs.jobs j
+    join workJobs.properties p on p.id = j.propertyId
+    join workJobs.services s on s.id = j.serviceId
+    left join workJobs.crews c on c.id = j.crewId
+    where ${where}
+    ${tail}
+  `;
+}
+
+/* The order of a list of jobs: the jobs with no day first, then the latest
+   day first, and within a day the crew's order. */
+function listOrder(): Sql {
+  return sql`
+    order by
+      j.scheduledOn desc nulls first,
+      j.boardRank,
+      j.number desc,
+      j.id
+  `;
+}
+
+/* The where clause of a job filter. */
+function jobFilter(filter: JobFilter): Sql {
+  const filters: Sql[] = [sql`true`];
+
+  if (filter.status !== undefined) {
+    filters.push(sql`j.status = ${filter.status}`);
+  }
+
+  if (filter.crewId !== undefined) {
+    filters.push(sql`j.crewId = ${checkedId(filter.crewId, "A crew")}`);
+  }
+
+  if (filter.clientId !== undefined) {
+    filters.push(sql`j.clientId = ${checkedId(filter.clientId, "A customer")}`);
+  }
+
+  if (filter.propertyId !== undefined) {
+    filters.push(sql`j.propertyId = ${checkedId(filter.propertyId, "A property")}`);
+  }
+
+  if (filter.planId !== undefined) {
+    filters.push(sql`j.planId = ${checkedId(filter.planId, "A plan")}`);
+  }
+
+  if (filter.fromOn !== undefined) {
+    filters.push(sql`j.scheduledOn >= ${checkedDay(filter.fromOn, "The first day")}::date`);
+  }
+
+  if (filter.toOn !== undefined) {
+    filters.push(sql`j.scheduledOn <= ${checkedDay(filter.toOn, "The last day")}::date`);
+  }
+
+  if (filter.uninvoiced === true) {
+    filters.push(sql`j.status = ${JobStatus.Done} and j.invoiceLineId is null`);
+  }
+
+  return sql.join(filters, sql` and `);
+}
+
+/**
+ * The jobs that pass a filter, each with the names of its property, its
+ * service and its crew, and its price. The jobs with no day come first,
+ * then the latest day first.
+ *
+ * @server
+ */
+export function listJobs(filter: JobFilter = {}): JobRow[] {
+  return db.query<JobRow>(selectJobs(jobFilter(filter), listOrder())).all();
+}
+
+/**
+ * One page of the jobs that pass a filter, in the order listJobs gives
+ * them, and how many jobs pass the filter. page counts from 1.
+ *
+ * @server
+ */
+export function listJobsPage(filter: JobFilter, page: number, pageSize: number): Paged<JobRow> {
+  const where = jobFilter(filter);
+
+  const counted = db.query<{ total: number }>`
+    select count(*)::int as total
+    from workJobs.jobs j
+    where ${where}
+  `.firstOrThrow();
+
+  const tail = sql`
+    ${listOrder()}
+    limit ${pageSize}::int
+    offset ${(page - 1) * pageSize}::int
+  `;
+
+  return {
+    rows: db.query<JobRow>(selectJobs(where, tail)).all(),
+    total: counted.total,
+  };
+}
+
+/**
+ * The job with an id, as listJobs gives it, or null when no job has the
+ * id.
+ *
+ * @server
+ */
+export function storedJob(id: string): JobRow | null {
+  if (!isId(id)) {
+    return null;
+  }
+
+  return db.query<JobRow>(selectJobs(sql`j.id = ${id}`)).first() ?? null;
+}
+
+/**
+ * The job with an id, as listJobs gives it. It throws a NotFoundError when
+ * no job has the id.
+ *
+ * @server
+ */
+export function findJob(id: string): JobRow {
+  const job = storedJob(id);
+
+  if (job === null) {
+    throw new NotFoundError("No job has that id.");
+  }
+
+  return job;
+}
+
+/**
+ * Every job of one client, as listJobs gives them, for the client's page
+ * or a customer's own list of visits. A client id that is not the text of
+ * an id has none. Each job carries its price.
+ *
+ * @server
+ */
+export function jobsOfClient(clientId: string): JobRow[] {
+  if (!isId(clientId)) {
+    return [];
+  }
+
+  return listJobs({ clientId });
+}
+
+/**
+ * For each day from fromOn to toOn that has a job: how many jobs it has
+ * that are not canceled, how many of them are done, and the minutes they
+ * take.
+ *
+ * @server
+ */
+export function dayCounts(fromOn: string, toOn: string): DayCount[] {
+  return db.query<DayCount>`
+    select
+      j.scheduledOn::text as scheduledOn,
+      count(*)::int as jobs,
+      (count(*) filter (where j.status = ${JobStatus.Done}))::int as done,
+      sum(j.durationMinutes)::int as minutes
+    from workJobs.jobs j
+    where
+      j.scheduledOn >= ${checkedDay(fromOn, "The first day")}::date
+      and j.scheduledOn <= ${checkedDay(toOn, "The last day")}::date
+      and j.status <> ${JobStatus.Canceled}
+    group by j.scheduledOn
+    order by j.scheduledOn
+  `.all();
+}
+
+/**
+ * The notes of a job, the oldest first. A job id that is not the text of
+ * an id has none.
+ *
+ * @server
+ */
+export function listJobNotes(jobId: string): JobNote[] {
+  if (!isId(jobId)) {
+    return [];
+  }
+
+  return db.query<JobNote>`
+    select
+      n.id,
+      n.createdAt,
+      n.jobId,
+      n.userId,
+      n.body
+    from workJobs.jobNotes n
+    where n.jobId = ${jobId}
+    order by
+      n.createdAt,
+      n.id
+  `.all();
+}
+
+/* The job with an id, with its row locked until the transaction ends, so
+   two people who change one job at once are served one after the other. */
+function lockJob(id: string): Job {
+  if (!isId(id)) {
+    throw new NotFoundError("No job has that id.");
+  }
+
+  const job = db.query<Job>`
+    select ${jobColumns()}
+    from workJobs.jobs j
+    where j.id = ${id}
+    for update
+  `.first();
+
+  if (!job) {
+    throw new NotFoundError("No job has that id.");
+  }
+
+  return job;
+}
+
+/* What a job is: where, what, and for how much. */
+interface Facts {
+  clientId: string;
+  propertyId: string;
+  serviceId: string;
+  instructions: string | null;
+  durationMinutes: number;
+  priceCents: number;
+}
+
+/* What a job will be: the input over the stored row, checked. The client is
+   the property's client, read from the property's row. A new job, and a job
+   whose service changes, takes the service's price and duration unless the
+   input gives one. */
+function checkedFacts(input: RecordedJob, stored: Job | null): Facts {
+  const propertyId = stored !== null && input.propertyId === undefined
+    ? stored.propertyId
+    : checkedId(input.propertyId, "A job's property");
+  const serviceId = stored !== null && input.serviceId === undefined
+    ? stored.serviceId
+    : checkedId(input.serviceId, "A job's service");
+  const clientId = input.clientId === undefined ? undefined : checkedId(input.clientId, "A job's customer");
+  const property = storedProperty(propertyId);
+
+  if (property === null || (clientId !== undefined && clientId !== property.clientId)) {
+    throw new ValidationError("Choose a property of this customer.");
+  }
+
+  if ((stored === null || stored.propertyId !== property.id) && property.status === PropertyStatus.Archived) {
+    throw new ValidationError("An archived property takes no new jobs.");
+  }
+
+  const service = storedService(serviceId);
+
+  if (service === null) {
+    throw new ValidationError("No service has that id.");
+  }
+
+  const switched = stored === null || stored.serviceId !== service.id;
+
+  if (switched && service.status === ServiceStatus.Archived) {
+    throw new ValidationError("An archived service takes no new jobs.");
+  }
+
+  const facts: Facts = {
+    clientId: property.clientId,
+    propertyId: property.id,
+    serviceId: service.id,
+    instructions: input.instructions === undefined ? stored?.instructions ?? null : typed(input.instructions),
+    durationMinutes: stored !== null && !switched ? stored.durationMinutes : service.durationMinutes,
+    priceCents: (stored !== null && !switched ? stored.priceCents : service.priceCents) ?? 0,
+  };
+
+  if (input.durationMinutes !== undefined) {
+    facts.durationMinutes = checkedDuration(input.durationMinutes);
+  }
+
+  if (input.priceCents !== undefined) {
+    facts.priceCents = checkedPrice(input.priceCents);
+  }
+
+  if (stored !== null && stored.invoiceLineId !== null) {
+    checkInvoicedKept(facts, stored);
+  }
+
+  return facts;
+}
+
+/* Refuses a change to the client or the price of an invoiced job. The
+   database holds the same rule with a trigger. */
+function checkInvoicedKept(facts: Facts, stored: Job): void {
+  if (facts.clientId !== stored.clientId) {
+    throw new ValidationError("An invoiced job keeps its customer.");
+  }
+
+  if (facts.priceCents !== stored.priceCents) {
+    throw new ValidationError("An invoiced job keeps its price.");
+  }
+}
+
+/* The crew with an id, which must be a crew that is given jobs. */
+function checkCrewTakesJobs(crewId: string): void {
+  const crew = storedCrew(crewId);
+
+  if (crew === null) {
+    throw new ValidationError("No crew has that id.");
+  }
+
+  if (crew.status === CrewStatus.Archived) {
+    throw new ValidationError("An archived crew takes no jobs.");
+  }
+}
+
+/**
+ * Adds a job with no access check. Its client is its property's client. A
+ * job with a scheduledOn is scheduled and one without is unscheduled, and
+ * it goes last in its crew's day. With no priceCents and no
+ * durationMinutes it takes its service's.
+ *
+ * @server
+ */
+export function addJob(input: RecordedJob): Job {
+  const facts = checkedFacts(input, null);
+  const scheduledOn = optionalDay(input.scheduledOn, "A job's day") ?? null;
+  const preferredOn = optionalDay(input.preferredOn, "The preferred day") ?? null;
+  const window = checkedWindow(input.startMinute, input.endMinute);
+  const crewId = optionalId(input.crewId, "A job's crew") ?? null;
+  const planId = optionalId(input.planId, "A job's plan") ?? null;
+  const source = input.source ?? JobSource.Office;
+
+  if (!Object.values(JobSource).includes(source)) {
+    throw new ValidationError("A job is made by the office, a plan or a request.");
+  }
+
+  if (crewId !== null) {
+    checkCrewTakesJobs(crewId);
+  }
+
+  return db.query<Job>`
+    insert into workJobs.jobs as j (
+      clientId,
+      propertyId,
+      serviceId,
+      planId,
+      source,
+      scheduledOn,
+      preferredOn,
+      startMinute,
+      endMinute,
+      durationMinutes,
+      crewId,
+      boardRank,
+      status,
+      instructions,
+      priceCents
+    ) values (
+      ${facts.clientId},
+      ${facts.propertyId},
+      ${facts.serviceId},
+      ${planId}::uuid,
+      ${source},
+      ${scheduledOn}::date,
+      ${preferredOn}::date,
+      ${window.startMinute}::int,
+      ${window.endMinute}::int,
+      ${facts.durationMinutes}::int,
+      ${crewId}::uuid,
+      ${lastRank(scheduledOn, crewId)},
+      ${scheduledOn === null ? JobStatus.Unscheduled : JobStatus.Scheduled},
+      ${facts.instructions}::text,
+      ${facts.priceCents}::bigint
+    )
+    returning ${jobColumns()}
+  `.firstOrThrow();
+}
+
+/**
+ * Adds a job, or with an id changes it, with no access check. An app calls
+ * it from a seed, a job or its own code. In a change, a field left out
+ * keeps its value, and a scheduledOn, a window or a crewId moves the job as
+ * `scheduleJob` does. planId, source and preferredOn are read for a new job
+ * only. The job is returned with its price.
+ *
+ * @server
+ */
+export function recordJob(input: RecordedJob): Job {
+  return db.tx(() => {
+    if (input.id === undefined) {
+      return addJob(input);
+    }
+
+    const stored = lockJob(input.id);
+    const facts = checkedFacts(input, stored);
+
+    const saved = db.query<Job>`
+      update workJobs.jobs j
+      set
+        clientId = ${facts.clientId},
+        propertyId = ${facts.propertyId},
+        serviceId = ${facts.serviceId},
+        instructions = ${facts.instructions}::text,
+        durationMinutes = ${facts.durationMinutes}::int,
+        priceCents = ${facts.priceCents}::bigint
+      where j.id = ${stored.id}
+      returning ${jobColumns()}
+    `.firstOrThrow();
+
+    const moves = input.scheduledOn !== undefined
+      || input.startMinute !== undefined
+      || input.endMinute !== undefined
+      || input.crewId !== undefined;
+
+    if (!moves) {
+      return saved;
+    }
+
+    return recordSchedule(stored.id, {
+      scheduledOn: input.scheduledOn,
+      startMinute: input.startMinute,
+      endMinute: input.endMinute,
+      crewId: input.crewId,
+    });
+  });
+}
+
+/* Refuses a day on which the job's plan already has another job. The
+   database holds the same rule with a unique index. */
+function checkPlanDayFree(job: Job, scheduledOn: string): void {
+  const taken = db.query<{ id: string }>`
+    select o.id
+    from workJobs.jobs o
+    where
+      o.planId = ${job.planId}
+      and o.scheduledOn = ${scheduledOn}::date
+      and o.id <> ${job.id}
+    limit 1
+  `;
+
+  if (!taken.empty()) {
+    throw new ValidationError("This plan already has a job on that day.");
+  }
+}
+
+/**
+ * Moves a job on the board with no access check: its day, its window, its
+ * crew and its place in the crew's day. A field left out keeps its value.
+ * A day makes the job scheduled and a null day makes it unscheduled. A job
+ * that changes its day or its crew goes last there unless a boardRank is
+ * given. A job that is in progress, done or canceled, and a crew that is
+ * archived, are refused with a ValidationError. Every other column stays
+ * as stored. The job is returned with its price.
+ *
+ * @server
+ */
+export function recordSchedule(id: string, schedule: JobSchedule): Job {
+  return db.tx(() => {
+    const stored = lockJob(id);
+
+    if (stored.status === JobStatus.InProgress || stored.status === JobStatus.Done) {
+      throw new ValidationError("A job that has started cannot be moved.");
+    }
+
+    if (stored.status === JobStatus.Canceled) {
+      throw new ValidationError("A canceled job cannot be moved.");
+    }
+
+    const scheduledOn = schedule.scheduledOn === undefined
+      ? stored.scheduledOn
+      : optionalDay(schedule.scheduledOn, "A job's day") ?? null;
+    const crewId = schedule.crewId === undefined
+      ? stored.crewId
+      : optionalId(schedule.crewId, "A job's crew") ?? null;
+    const window = checkedWindow(
+      schedule.startMinute === undefined ? stored.startMinute : schedule.startMinute,
+      schedule.endMinute === undefined ? stored.endMinute : schedule.endMinute,
+    );
+
+    if (crewId !== null && crewId !== stored.crewId) {
+      checkCrewTakesJobs(crewId);
+    }
+
+    if (stored.planId !== null && scheduledOn !== null && scheduledOn !== stored.scheduledOn) {
+      checkPlanDayFree(stored, scheduledOn);
+    }
+
+    const moved = scheduledOn !== stored.scheduledOn || crewId !== stored.crewId;
+    let rank = moved ? lastRank(scheduledOn, crewId) : sql`${stored.boardRank}::float8`;
+
+    if (schedule.boardRank !== undefined) {
+      rank = sql`${checkedRank(schedule.boardRank)}::float8`;
+    }
+
+    return db.query<Job>`
+      update workJobs.jobs j
+      set
+        scheduledOn = ${scheduledOn}::date,
+        startMinute = ${window.startMinute}::int,
+        endMinute = ${window.endMinute}::int,
+        crewId = ${crewId}::uuid,
+        boardRank = ${rank},
+        status = ${scheduledOn === null ? JobStatus.Unscheduled : JobStatus.Scheduled}
+      where j.id = ${stored.id}
+      returning ${jobColumns()}
+    `.firstOrThrow();
+  });
+}
+
+/** A job's place in its crew's day: a finite number, or a ValidationError. */
+export function checkedRank(rank: unknown): number {
+  if (typeof rank !== "number" || !Number.isFinite(rank)) {
+    throw new ValidationError("A job's place on the board is a number.");
+  }
+
+  return rank;
+}
+
+/**
+ * Starts a job with no access check: a scheduled job with a crew becomes
+ * inProgress, with the instant in startedAt. A job that is already in
+ * progress is returned as it is and nothing is written, so two people who
+ * start one job at once write once. `at` is the instant, now with none.
+ *
+ * @server
+ */
+export function recordStart(id: string, at: Date | null = null): Job {
+  return db.tx(() => {
+    const stored = lockJob(id);
+
+    if (stored.status === JobStatus.InProgress) {
+      return stored;
+    }
+
+    if (stored.status !== JobStatus.Scheduled) {
+      throw new ValidationError("Only a scheduled job can be started.");
+    }
+
+    if (stored.crewId === null) {
+      throw new ValidationError("A job needs a crew before it starts.");
+    }
+
+    // The update names the status it expects, so a start that lost a race
+    // writes nothing.
+    return db.query<Job>`
+      update workJobs.jobs j
+      set
+        status = ${JobStatus.InProgress},
+        startedAt = coalesce(${at}::timestamptz, now())
+      where
+        j.id = ${stored.id}
+        and j.status = ${JobStatus.Scheduled}
+      returning ${jobColumns()}
+    `.firstOrThrow();
+  });
+}
+
+/* Who finishes a job, what they wrote, and when. */
+interface Finish {
+  userId: string | null;
+  note?: string | null;
+  at?: Date | null;
+}
+
+/**
+ * Finishes a job with no access check: a job in progress becomes done,
+ * with the instant in finishedAt. A note, when given with a userId, is
+ * stored as a note of the job by that user. The app's onFinished hook is
+ * called in the same transaction, so a throw in it undoes the finish. A
+ * job that is already done is returned as it is: nothing is written and
+ * the hook is not called.
+ *
+ * @server
+ */
+export function recordFinish(id: string, finish: Finish = { userId: null }): Job {
+  return db.tx(() => {
+    const stored = lockJob(id);
+
+    if (stored.status === JobStatus.Done) {
+      return stored;
+    }
+
+    if (stored.status !== JobStatus.InProgress) {
+      throw new ValidationError("Only a started job can be finished.");
+    }
+
+    const done = db.query<Job>`
+      update workJobs.jobs j
+      set
+        status = ${JobStatus.Done},
+        finishedAt = coalesce(${finish.at ?? null}::timestamptz, now())
+      where
+        j.id = ${stored.id}
+        and j.status = ${JobStatus.InProgress}
+      returning ${jobColumns()}
+    `.firstOrThrow();
+
+    if (finish.userId !== null && finish.note !== undefined && finish.note !== null) {
+      recordNote(done.id, finish.userId, finish.note);
+    }
+
+    reportFinished(done);
+
+    return done;
+  });
+}
+
+/**
+ * Cancels a job with no access check: a job that is not done becomes
+ * canceled, with the instant in canceledAt. A finished job is refused with
+ * a ValidationError, and a canceled job is returned as it is.
+ *
+ * @server
+ */
+export function recordCancel(id: string): Job {
+  return db.tx(() => {
+    const stored = lockJob(id);
+
+    if (stored.status === JobStatus.Canceled) {
+      return stored;
+    }
+
+    if (stored.status === JobStatus.Done) {
+      throw new ValidationError("A finished job cannot be canceled.");
+    }
+
+    return db.query<Job>`
+      update workJobs.jobs j
+      set
+        status = ${JobStatus.Canceled},
+        canceledAt = now()
+      where j.id = ${stored.id}
+      returning ${jobColumns()}
+    `.firstOrThrow();
+  });
+}
+
+/**
+ * Adds a note to a job with no access check. The text is trimmed, and must
+ * be from 1 to 4000 characters.
+ *
+ * @server
+ */
+export function recordNote(jobId: string, userId: string, body: string): JobNote {
+  return db.query<JobNote>`
+    insert into workJobs.jobNotes as n (
+      jobId,
+      userId,
+      body
+    ) values (
+      ${checkedId(jobId, "A note's job")},
+      ${checkedId(userId, "A note's author")},
+      ${checkedNote(body)}
+    )
+    returning
+      n.id,
+      n.createdAt,
+      n.jobId,
+      n.userId,
+      n.body
+  `.firstOrThrow();
+}
+
+/* The stored job a browser named by an id that passed sentId, for an
+   action. See named() for what a caller gets for an id no job has. */
+function jobNamed(id: string, action: WorkJobsAction, change: JobChange): JobRow {
+  return named(storedJob(id), action, { change }, "job");
+}
+
+/* The job saveJob was sent: named fields and no other, with every id in it
+   checked. An id that is not the text of a row id throws here, before the
+   authorize hook is asked: the NotFoundError of a job for the job's own id,
+   and the ValidationError of the field for the others. A new job needs a
+   property and a service. A null price is no price. */
+function sentJob(input: NewJob): NewJob {
+  const id = input.id === undefined ? undefined : sentId(input.id, "job");
+  const isNew = id === undefined;
+
+  return {
+    id,
+    clientId: optionalId(input.clientId, "A job's customer") ?? undefined,
+    propertyId: isNew
+      ? checkedId(input.propertyId, "A job's property")
+      : optionalId(input.propertyId, "A job's property") ?? undefined,
+    serviceId: isNew
+      ? checkedId(input.serviceId, "A job's service")
+      : optionalId(input.serviceId, "A job's service") ?? undefined,
+    instructions: input.instructions,
+    durationMinutes: input.durationMinutes ?? undefined,
+    priceCents: input.priceCents ?? undefined,
+  };
+}
+
+/**
+ * Adds a job, or with an id changes its property, service, instructions,
+ * duration and price. A new job is unscheduled: `scheduleJob` gives it a
+ * day. It needs the ManageJobs action. The hook is asked about the stored
+ * job for a change, and about the stored property and its client for a new
+ * job and for a change that moves the job to another property. The job's
+ * client is always the property's client, read from the property's row. A
+ * priceCents also needs the Bill action. With none, a new job, and a job
+ * whose service changes, takes the service's price. A caller without the
+ * Bill action gets the job back with a null priceCents.
+ *
+ * @rpc
+ */
+export function saveJob(input: NewJob): Job {
+  requireUser();
+
+  // Every id the browser sent is read once, here, and a value that is not
+  // an id is refused before the hook is asked. Every line below uses these
+  // values and never the ones the browser sent.
+  const sent = sentJob(input);
+  const stored = sent.id === undefined ? null : jobNamed(sent.id, WorkJobsAction.ManageJobs, JobChange.Edit);
+  const change = stored === null ? JobChange.Add : JobChange.Edit;
+  let about: About = { change };
+
+  if (stored !== null) {
+    about = { ...aboutJob(stored), change };
+
+    authorize(WorkJobsAction.ManageJobs, about);
+  }
+
+  const propertyId = sent.propertyId ?? stored?.propertyId ?? "";
+
+  // A new job, and a change that moves a job to another property, is asked
+  // about the property the job is written under, read from its row.
+  if (stored === null || propertyId !== stored.propertyId) {
+    const property = storedProperty(propertyId);
+
+    if (property === null) {
+      authorize(WorkJobsAction.ManageJobs, { change });
+
+      throw new ValidationError("Choose a property of this customer.");
+    }
+
+    about = { ...about, clientId: property.clientId, propertyId: property.id };
+
+    authorize(WorkJobsAction.ManageJobs, about);
+  }
+
+  if (sent.priceCents !== undefined && sent.priceCents !== stored?.priceCents) {
+    authorize(WorkJobsAction.Bill, about);
+  }
+
+  const saved = recordJob(sent);
+
+  return priced(saved, aboutJob(saved));
+}
+
+/* What scheduleJob was sent: named fields and no other, with the crew's id
+   checked before the authorize hook is asked. */
+function sentSchedule(schedule: JobSchedule): JobSchedule {
+  const sent: JobSchedule = {};
+
+  if (schedule.scheduledOn !== undefined) {
+    sent.scheduledOn = optionalDay(schedule.scheduledOn, "A job's day") ?? null;
+  }
+
+  if (schedule.startMinute !== undefined) {
+    sent.startMinute = schedule.startMinute;
+  }
+
+  if (schedule.endMinute !== undefined) {
+    sent.endMinute = schedule.endMinute;
+  }
+
+  if (schedule.crewId !== undefined) {
+    sent.crewId = optionalId(schedule.crewId, "A job's crew") ?? null;
+  }
+
+  if (schedule.boardRank !== undefined && schedule.boardRank !== null) {
+    sent.boardRank = checkedRank(schedule.boardRank);
+  }
+
+  return sent;
+}
+
+/**
+ * Asks the authorize hook whether the current user may move a job: the
+ * Schedule action about the stored job, and a second time about the target
+ * crew when the move names another crew. For an id no job has the hook is
+ * asked with no stored row and a NotFoundError follows. jobId and crewId
+ * have passed the id check.
+ *
+ * @server
+ */
+export function authorizeMove(jobId: string, crewId: string | null | undefined): void {
+  const change = JobChange.Schedule;
+  const stored = jobNamed(jobId, WorkJobsAction.Schedule, change);
+
+  authorize(WorkJobsAction.Schedule, { ...aboutJob(stored), change });
+
+  if (crewId === undefined || crewId === null || crewId === stored.crewId) {
+    return;
+  }
+
+  const crew = storedCrew(crewId);
+
+  if (crew === null) {
+    throw new ValidationError("No crew has that id.");
+  }
+
+  authorize(WorkJobsAction.Schedule, { ...aboutJob(stored), crewId: crew.id, change });
+}
+
+/**
+ * Moves a job: its day, its time window, its crew and its place in the
+ * crew's day, as recordSchedule does. A field left out keeps its value. It
+ * needs the Schedule action, asked about the stored job and a second time
+ * about the target crew when the move names another crew. A job that has
+ * started, a canceled job and an archived crew are refused. A caller
+ * without the Bill action gets the job back with a null priceCents.
+ *
+ * @rpc
+ */
+export function scheduleJob(id: string, schedule: JobSchedule): Job {
+  requireUser();
+
+  const jobId = sentId(id, "job");
+  const sent = sentSchedule(schedule);
+
+  authorizeMove(jobId, sent.crewId);
+
+  const moved = recordSchedule(jobId, sent);
+
+  return priced(moved, aboutJob(moved));
+}
+
+/**
+ * Cancels a job. It needs the ManageJobs action, asked about the stored
+ * job. A finished job, and so an invoiced one, is refused. A caller without
+ * the Bill action gets the job back with a null priceCents.
+ *
+ * @rpc
+ */
+export function cancelJob(id: string): Job {
+  requireUser();
+
+  const change = JobChange.Cancel;
+  const stored = jobNamed(sentId(id, "job"), WorkJobsAction.ManageJobs, change);
+
+  authorize(WorkJobsAction.ManageJobs, { ...aboutJob(stored), change });
+
+  const canceled = recordCancel(stored.id);
+
+  return priced(canceled, aboutJob(canceled));
+}
+
+/**
+ * Starts a job. It needs the Work action, asked about the stored job, so
+ * an app can allow it to the members of the job's crew. Two people who
+ * start one job at once write once, and both get the started job. A caller
+ * without the Bill action gets the job back with a null priceCents.
+ *
+ * @rpc
+ */
+export function startJob(id: string): Job {
+  requireUser();
+
+  const change = JobChange.Start;
+  const stored = jobNamed(sentId(id, "job"), WorkJobsAction.Work, change);
+
+  authorize(WorkJobsAction.Work, { ...aboutJob(stored), change });
+
+  const started = recordStart(stored.id);
+
+  return priced(started, aboutJob(started));
+}
+
+/**
+ * Finishes a job, with an optional note by the current user. It needs the
+ * Work action, asked about the stored job. The app's onFinished hook is
+ * called in the same transaction. A caller without the Bill action gets
+ * the job back with a null priceCents.
+ *
+ * @rpc
+ */
+export function finishJob(id: string, note: string | null = null): Job {
+  const userId = requireUser();
+  const change = JobChange.Finish;
+  const stored = jobNamed(sentId(id, "job"), WorkJobsAction.Work, change);
+
+  authorize(WorkJobsAction.Work, { ...aboutJob(stored), change });
+
+  const finished = recordFinish(stored.id, { userId, note: typed(note) === null ? null : checkedNote(note) });
+
+  return priced(finished, aboutJob(finished));
+}
+
+/**
+ * Adds a note to a job. The author is the current user. It needs the Work
+ * action, asked about the stored job.
+ *
+ * @rpc
+ */
+export function addJobNote(jobId: string, body: string): JobNote {
+  const userId = requireUser();
+  const change = JobChange.Note;
+  const stored = jobNamed(sentId(jobId, "job"), WorkJobsAction.Work, change);
+
+  authorize(WorkJobsAction.Work, { ...aboutJob(stored), change });
+
+  return recordNote(stored.id, userId, body);
+}
+
+/**
+ * Asks for a visit at a property, as a customer does. It needs a signed-in
+ * user and the Request action, asked about the stored property and its
+ * client, so an app allows it for the customer's own properties only. It
+ * makes an unscheduled job with the source `request` at the service's
+ * price. preferredOn is stored as the day the customer would like and
+ * gives the job no day. The note is stored as a note of the job by the
+ * current user. The app's onRequested hook is called in the same
+ * transaction. A caller without the Bill action gets the job back with a
+ * null priceCents.
+ *
+ * @rpc
+ */
+export function requestJob(input: JobRequest): Job {
+  const userId = requireUser();
+
+  // Both ids are read once, here, and a value that is not an id is refused
+  // before the hook is asked.
+  const propertyId = checkedId(input.propertyId, "A job's property");
+  const serviceId = checkedId(input.serviceId, "A job's service");
+  const change = JobChange.Request;
+  const property = storedProperty(propertyId);
+
+  if (property === null) {
+    authorize(WorkJobsAction.Request, { change });
+
+    throw new ValidationError("Choose a property of this customer.");
+  }
+
+  authorize(WorkJobsAction.Request, { clientId: property.clientId, propertyId: property.id, change });
+
+  const preferredOn = optionalDay(input.preferredOn, "The preferred day") ?? null;
+  const note = typed(input.note) === null ? null : checkedNote(input.note);
+
+  return db.tx(() => {
+    const job = addJob({ propertyId: property.id, serviceId, source: JobSource.Request, preferredOn });
+
+    if (note !== null) {
+      recordNote(job.id, userId, note);
+    }
+
+    reportRequested(job);
+
+    return priced(job, aboutJob(job));
+  });
+}
