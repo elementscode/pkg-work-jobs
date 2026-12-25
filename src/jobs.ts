@@ -18,12 +18,14 @@ import {
   About,
   aboutJob,
   authorize,
+  clientOptions,
   reportFinished,
   reportRequested,
   requireUser,
 } from "./configure";
-import { storedCrew } from "./crews";
+import { crewOfUser, storedCrew } from "./crews";
 import {
+  ClientOption,
   CrewStatus,
   DayCount,
   Job,
@@ -41,6 +43,7 @@ import {
   RecordedJob,
   ServiceStatus,
   WorkJobsAction,
+  localDay,
 } from "./models";
 import { storedService } from "./price-list";
 import { storedProperty } from "./properties";
@@ -974,6 +977,49 @@ export function addJobNote(jobId: string, body: string): JobNote {
   authorize(WorkJobsAction.Work, { ...aboutJob(stored), change });
 
   return recordNote(stored.id, userId, body);
+}
+
+/**
+ * The customers of the jobs the current user's crew has today, each as its
+ * id and its name from the app's clients hook. A crew's day calls it when a
+ * job joins the day after the page was loaded, to name that job's customer.
+ * It takes no argument: the crew is read on the server from the current
+ * user, and the day is the server's local day. A canceled job names no
+ * customer. A person in no crew gets none. It needs the Read action, asked
+ * about that crew.
+ *
+ * @rpc
+ */
+export function crewDayClients(): ClientOption[] {
+  const userId = requireUser();
+  const crew = crewOfUser(userId);
+
+  authorize(WorkJobsAction.Read, { crewId: crew?.id ?? null });
+
+  if (crew === null) {
+    return [];
+  }
+
+  const served = db.query<{ clientId: string }>`
+    select distinct j.clientId
+    from workJobs.jobs j
+    where
+      j.crewId = ${crew.id}
+      and j.scheduledOn = ${localDay(new Date())}::date
+      and j.status <> ${JobStatus.Canceled}
+  `.all();
+
+  if (served.length === 0) {
+    return [];
+  }
+
+  const ids = new Set(served.map((row) => row.clientId));
+
+  // The id and the name are copied, so no other field of what the app's
+  // hook returns is sent to a crew member's browser.
+  return clientOptions()
+    .filter((client) => ids.has(client.id))
+    .map((client) => ({ id: client.id, name: client.name }));
 }
 
 /**

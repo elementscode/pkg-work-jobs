@@ -5,8 +5,8 @@ import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
 import { Field } from "@elements/ui/field";
 import { PageHeader } from "@elements/ui/page-header";
 import { Textarea } from "@elements/ui/textarea";
-import { addJobNote, finishJob, startJob } from "../../jobs";
-import { JobStatus, LiveJob, clientName, formatLongDay, formatTime, jobName } from "../../models";
+import { addJobNote, crewDayClients, finishJob, startJob } from "../../jobs";
+import { ClientOption, JobStatus, LiveJob, clientName, formatLongDay, formatTime, jobName } from "../../models";
 import { JobCard } from "../../templates/job-card";
 
 /* The dialog that finishes a job or adds a note to one. */
@@ -29,6 +29,11 @@ interface DayUi {
      button shows that it is working until the job's status changes. */
   pressed: { id: string; status: JobStatus } | null;
   sheet: Sheet;
+
+  /* The customers the server named after the load, for a job that joined
+     the day later, and the ids of the customers it was asked about. */
+  later: ClientOption[];
+  asked: string[];
 }
 
 /* How long a pressed button waits for its job to change, in milliseconds. */
@@ -57,6 +62,34 @@ function headline(data: MyDayData): string {
   const day = formatLongDay(data.day);
 
   return data.crewName === null ? day : `${day} · ${data.crewName}`;
+}
+
+/* A job's customer by name, from the customers of the load and the ones
+   the server named later, or "" for a customer neither names. */
+function customer(data: MyDayData, ui: DayUi, job: LiveJob): string {
+  return clientName(data.clients, job.clientId) || clientName(ui.later, job.clientId);
+}
+
+/* Called when a job's card is put on the page. A job the office gives the
+   crew after the load can be of a customer the page has no name for. The
+   server is then asked for the names of the day's customers, once for each
+   such customer. The card is drawn without the name and gains it when the
+   answer comes. On an error the page keeps the names it has, and a later
+   card of that customer asks again. */
+function onCard(data: MyDayData, ui: DayUi, job: LiveJob): void {
+  const id = job.clientId;
+
+  if (customer(data, ui, job) !== "" || ui.asked.includes(id)) {
+    return;
+  }
+
+  ui.asked = ui.asked.concat([id]);
+
+  try {
+    ui.later = crewDayClients();
+  } catch (err) {
+    ui.asked = ui.asked.filter((each) => each !== id);
+  }
 }
 
 /* What the line over the list says: "3 of 15 done". */
@@ -200,6 +233,8 @@ function sheetTitle(sheet: Sheet): string {
       error: "",
       saving: false,
     },
+    later: [],
+    asked: [],
   },
 )>
   <div class="work-jobs-my-day stack is-md">
@@ -218,11 +253,12 @@ function sheetTitle(sheet: Sheet): string {
         e:key={(job: LiveJob) => job.id}
         class="card work-jobs-my-day-job"
         data-work-jobs-day-job={job.id}
+        oninsert={() => onCard(data, ui, job)}
       >
         <JobCard
           job={job}
           href={links.job(job.id)}
-          client={clientName(data.clients, job.clientId)}
+          client={customer(data, ui, job)}
           detail
         >
           <div class="work-jobs-my-day-actions">

@@ -67,16 +67,16 @@ export default function load(req: Request, res: Response, options: MyDayOptions 
   const jobs = crewDayView(day);
   const crew = crewOfUser(userId);
 
+  // A crew member is given the names of the day's customers and no other.
+  // The template asks crewDayClients for the name of the customer of a job
+  // that joins the day later.
+  const served = new Set((jobs?.toArray() ?? []).map((job) => job.clientId));
+
   return {
     title: "My Day",
     day,
     crewName: crew?.name ?? null,
-
-    // Every customer the clients hook offers, as the board is given them: a
-    // job the office gives the crew after the load can be of any of them,
-    // and its card names its customer from this list. A person in no crew
-    // gets no job and no name.
-    clients: jobs === null ? [] : clientOptions(),
+    clients: served.size === 0 ? [] : clientOptions().filter((client) => served.has(client.id)),
     jobs,
     canWork: crew !== null && allowed(WorkJobsAction.Work, { crewId: crew.id }),
   };

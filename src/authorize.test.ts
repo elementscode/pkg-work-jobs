@@ -6,6 +6,7 @@ import { createInvoiceFor, markInvoiced } from "./invoicing";
 import {
   addJobNote,
   cancelJob,
+  crewDayClients,
   findJob,
   finishJob,
   listJobs,
@@ -102,6 +103,7 @@ function guarded(made: Rows): Record<WorkJobsAction, Calls> {
       boardWeekView: () => boardWeekView(DAY),
       crewDayView: () => crewDayView(DAY),
       jobView: () => jobView(made.scheduled.id),
+      crewDayClients: () => crewDayClients(),
     },
 
     [WorkJobsAction.ManageJobs]: {
@@ -256,7 +258,7 @@ test("authorize", () => {
     }
 
     equal([...named].sort(), browserReachable());
-    equal(browserReachable().length, 20, "the 16 @rpc functions and the 4 that open a view");
+    equal(browserReachable().length, 21, "the 17 @rpc functions and the 4 that open a view");
   });
 
   test("signed out, every function and every handler of a view refuses before the hook is asked and writes nothing", () => {

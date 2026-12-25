@@ -28,6 +28,7 @@ export {
 export {
   addJobNote,
   cancelJob,
+  crewDayClients,
   dayCounts,
   findJob,
   finishJob,

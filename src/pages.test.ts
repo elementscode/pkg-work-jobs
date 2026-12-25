@@ -1,9 +1,9 @@
-import { AuthError, ForbiddenError, NotFoundError, test, assert, equal, throws } from "@elements/app";
+import { AuthError, ForbiddenError, NotFoundError, test, assert, equal, throws, uuidv7 } from "@elements/app";
 import { WorkJobsHooks } from "./configure";
 import { recordCrew } from "./crews";
 import { markInvoiced } from "./invoicing";
-import { recordFinish, recordJob, recordNote, recordStart } from "./jobs";
-import { Crew, JobStatus, Property, Service, WorkJobsAction, clientName, formatDateTime } from "./models";
+import { crewDayClients, recordCancel, recordFinish, recordJob, recordNote, recordStart } from "./jobs";
+import { Crew, JobStatus, Property, Service, WorkJobsAction, addDays, formatDateTime, localDay } from "./models";
 import boardLoad from "./pages/board";
 import { Board, boardQuery } from "./pages/board/template";
 import crewsLoad from "./pages/crews";
@@ -36,6 +36,7 @@ import {
   RESPONSE,
   allowOnly,
   crew,
+  ground,
   person,
   property,
   request,
@@ -240,7 +241,7 @@ test("pages", () => {
 
     equal([data.title, data.day, data.crewName, data.canWork], ["My Day", DAY, made.north.name, true]);
     equal(ids(data.jobs ?? []), [made.northJob]);
-    equal(data.clients.map((client) => client.id), [HARBOR.id, NORTHWIND.id]);
+    equal(data.clients.map((client) => client.id), [HARBOR.id]);
 
     // Nothing a browser sends names the crew or the day.
     const forged = request(
@@ -264,30 +265,98 @@ test("pages", () => {
     equal(ids(myDayLoad(request(), RESPONSE, { day: DAY }).jobs ?? []), [made.southJob]);
   });
 
-  test("a crew's day names the customer of a job the office gives the crew after the load", () => {
-    const made = (() => {
-      asOffice();
+  test("crewDayClients names the customers of the jobs the current user's crew has today, and no other", () => {
+    const today = localDay(new Date());
+    const member = person();
+    const other = person();
+    const asked: (string | null)[] = [];
 
-      return work();
-    })();
+    // A third customer, and a field of the app's own on a customer.
+    const third = { id: uuidv7(), name: "Third Street Bakery" };
+    const clients = () => [{ ...HARBOR, rate: 95 }, NORTHWIND, third];
 
-    asCrewMember(made.member);
+    const signIn = (userId: string) => setUp({
+      currentUserId: () => userId,
+      clients,
 
-    const data = myDayLoad(request(), RESPONSE, { day: DAY });
+      authorize: (action, about) => {
+        asked.push(about.crewId);
 
-    equal(ids(data.jobs ?? []), [made.northJob]);
+        return action === WorkJobsAction.Read;
+      },
+    });
 
-    // The office gives the crew a job of a customer the day did not have.
-    recordJob({ id: made.southJob, crewId: made.north.id });
+    asOffice({ clients });
 
-    equal(clientName(data.clients, NORTHWIND.id), NORTHWIND.name);
+    const mowing = service("Mowing", 6500);
+    const home = property(HARBOR.id, "Home");
+    const yard = recordProperty({ clientId: NORTHWIND.id, name: "Yard", addressLine1: "9 Mill Lane" });
+    const shop = recordProperty({ clientId: third.id, name: "Shop", addressLine1: "3 Third Street" });
+    const north = crew("North", [member]);
+    const south = crew("South", [other]);
+    const base = { serviceId: mowing.id, scheduledOn: today };
+    const moved = recordJob({ ...base, propertyId: yard.id, crewId: south.id });
 
-    // The card of that job, drawn with the customers of the first load.
-    const later = myDayLoad(request(), RESPONSE, { day: DAY });
-    const page = clean(new MyDay({ data: { ...later, clients: data.clients }, links: LINKS }).toHtml());
+    recordJob({ ...base, propertyId: home.id, crewId: north.id });
+    recordJob({ ...base, propertyId: home.id, crewId: north.id });
 
-    equal(ids(later.jobs ?? []), [made.northJob, made.southJob].sort());
-    assert(page.includes("9 Mill Lane") && page.includes(`${NORTHWIND.name} · Yard`), "the card names its customer");
+    // A canceled job of today and a job of another day name no customer.
+    recordCancel(recordJob({ ...base, propertyId: shop.id, crewId: north.id }).id);
+    recordJob({ ...base, propertyId: shop.id, crewId: north.id, scheduledOn: addDays(today, 1) });
+
+    signIn(member);
+
+    // The id and the name, and no field of the app's own.
+    equal(crewDayClients(), [{ id: HARBOR.id, name: HARBOR.name }]);
+    equal(asked, [north.id], "Read is asked about the user's own crew");
+
+    // The page's data holds the same customers and no other.
+    equal(myDayLoad(request(), RESPONSE).clients.map((client) => client.id), [HARBOR.id]);
+
+    // The office gives the crew a job of another customer after the load.
+    recordJob({ id: moved.id, crewId: north.id });
+    equal(crewDayClients(), [{ id: HARBOR.id, name: HARBOR.name }, NORTHWIND]);
+
+    // A member of the other crew gets their own crew's customers.
+    signIn(other);
+    equal(crewDayClients(), []);
+
+    recordJob({ ...base, propertyId: shop.id, crewId: south.id });
+    equal(crewDayClients(), [third]);
+  });
+
+  test("crewDayClients gives a person in no crew none, and refuses nobody and a person without Read", () => {
+    const today = localDay(new Date());
+
+    asOffice();
+
+    const made = ground();
+
+    recordJob({ propertyId: made.property.id, serviceId: made.service.id, scheduledOn: today, crewId: made.crew.id });
+
+    // A person in no crew, whom the hook allows Read.
+    asCrewMember(person());
+    equal(crewDayClients(), []);
+
+    allowOnly([]);
+    assert(throws(() => crewDayClients()) instanceof ForbiddenError, "a person with no action");
+
+    let hookAsked = 0;
+
+    setUp({
+      currentUserId: () => null,
+
+      authorize: () => {
+        hookAsked += 1;
+
+        return true;
+      },
+    });
+
+    const err = throws(() => crewDayClients());
+
+    assert(err instanceof AuthError, "nobody");
+    equal([err.message, hookAsked], [new AuthError().message, 0], "a bare AuthError before the hook is asked");
   });
 
   test("a person in no crew sees an empty day, and nobody is refused", () => {

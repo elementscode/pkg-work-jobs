@@ -250,6 +250,7 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 | `cancelJob(id): Job` | `@rpc`. Cancels a job that is not done. Needs `ManageJobs`. | checks access |
 | `startJob(id): Job`, `finishJob(id, note?): Job` | `@rpc`. A scheduled job with a crew becomes `inProgress`, then `done`. Two people who press Start at once write once. `finishJob` calls `onFinished`. Needs `Work`. | checks access |
 | `addJobNote(jobId, body): JobNote` | `@rpc`. Adds a note of 1 to 4000 characters by the current user. Needs `Work`. | checks access |
+| `crewDayClients(): ClientOption[]` | `@rpc`. The `{ id, name }` of each customer of the jobs the current user's crew has today that are not canceled, and `[]` for a person in no crew. It takes no argument: the server reads the crew from the current user. The `my-day` page calls it to name the customer of a job that joins the day after the page loaded. Needs `Read`. | checks access |
 | `requestJob(input: JobRequest): Job` | `@rpc`. A customer asks for a visit: `{ propertyId, serviceId }` with the optional `preferredOn` and `note`. Makes a job with no day at the service's price and calls `onRequested`. Needs `Request`. | checks access |
 | `saveProperty(input: NewProperty): Property`, `archiveProperty(id): Property` | `@rpc`. A `NewProperty` is `{ clientId, name: "Home", addressLine1 }` with the optional `id`, `addressLine2`, `city`, `region`, `postalCode`, `country`, `accessNote` and `status`. Needs `ManageProperties`. | checks access |
 | `saveService(input: NewService): Service`, `archiveService(id): Service` | `@rpc`. A `NewService` is `{ name, durationMinutes }` with the optional `id`, `description`, `priceCents` and `status`. Needs `ManageServices`, and `Bill` for a `priceCents`. | checks access |
@@ -303,8 +304,8 @@ customer, property, crew and status. For a property they are its customer
 and its id, and for a crew its id. `about.change` is what the request does
 to a job: a `JobChange` of `add`, `edit`, `cancel`, `schedule`, `start`,
 `finish`, `note` or `request`. A field is `null` when the request names no
-such thing, as for the board of every crew. `crewDayView` and the `my-day`
-page ask `Read` with the user's own crew as `about.crewId`. An
+such thing, as for the board of every crew. `crewDayView`, `crewDayClients`
+and the `my-day` page ask `Read` with the user's own crew as `about.crewId`. An
 `UninvoicedLine` has `jobId`, `number`, `serviceName`, `propertyName`,
 `addressLine1`, `scheduledOn`, `finishedAt` and `amountCents`.
 
@@ -344,7 +345,7 @@ section is `workJobs: { currency: "USD" }`, passed as `config.workJobs`.
 
 | `WorkJobsAction` | Functions it guards |
 |---|---|
-| `Read` | The `load` of every page but `uninvoiced`, and the four `...View` functions. |
+| `Read` | The `load` of every page but `uninvoiced`, the four `...View` functions and `crewDayClients`. |
 | `ManageJobs` | `saveJob` and `cancelJob`. |
 | `Schedule` | `scheduleJob`, and an `update` through a live view, which a drop on the board makes. |
 | `Work` | `startJob`, `finishJob` and `addJobNote`. |
