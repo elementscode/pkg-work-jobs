@@ -438,6 +438,24 @@ export interface JobFilter {
   uninvoiced?: boolean;
 }
 
+/**
+ * Which of a client's jobs `jobsOfClient` returns. A day is "2026-06-01".
+ * With a fromOn or a toOn the jobs with no day are left out.
+ */
+export interface ClientJobsFilter {
+  /** Jobs on this day or later. */
+  fromOn?: string;
+
+  /** Jobs on this day or earlier. */
+  toOn?: string;
+
+  /** Jobs in one of these statuses. With none, every status. */
+  statuses?: JobStatus[];
+
+  /** How many jobs at most, from 1 to 200. With none, 200. */
+  limit?: number;
+}
+
 /** One page of rows, and how many rows there are in all. */
 export interface Paged<T> {
   rows: T[];
@@ -585,10 +603,19 @@ export function localDay(at: Date): string {
   return `${at.getFullYear()}-${month}-${day}`;
 }
 
+/** The most days one call of planDays returns. */
+export const PLAN_DAYS_LIMIT = 366;
+
+/* How many days a day is after another. */
+function daysFrom(fromOn: string, toOn: string): number {
+  return Math.round((Date.parse(`${toOn}T00:00:00Z`) - Date.parse(`${fromOn}T00:00:00Z`)) / 86400000);
+}
+
 /**
  * The days of a plan's visits from one day through another: every
  * `everyWeeks` weeks on `weekday`, counted from the first such day on or
- * after startsOn, and none after endsOn.
+ * after startsOn, and none after endsOn. It returns PLAN_DAYS_LIMIT days at
+ * most, the earliest ones.
  */
 export function planDays(
   plan: Pick<Plan, "everyWeeks" | "weekday" | "startsOn" | "endsOn">,
@@ -596,15 +623,23 @@ export function planDays(
   throughOn: string,
 ): string[] {
   const last = plan.endsOn !== null && plan.endsOn < throughOn ? plan.endsOn : throughOn;
+  const step = 7 * plan.everyWeeks;
   const days: string[] = [];
   let day = addDays(plan.startsOn, (plan.weekday - weekdayOf(plan.startsOn) + 7) % 7);
 
-  while (day <= last) {
-    if (day >= fromOn) {
-      days.push(day);
-    }
+  if (!Number.isInteger(step) || step < 7) {
+    return days;
+  }
 
-    day = addDays(day, 7 * plan.everyWeeks);
+  // The first visit on or after fromOn is worked out, not walked to, so a
+  // plan that started long ago takes no longer than one that starts today.
+  if (day < fromOn) {
+    day = addDays(day, Math.ceil(daysFrom(day, fromOn) / step) * step);
+  }
+
+  while (day <= last && days.length < PLAN_DAYS_LIMIT) {
+    days.push(day);
+    day = addDays(day, step);
   }
 
   return days;

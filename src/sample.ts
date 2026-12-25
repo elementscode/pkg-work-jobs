@@ -12,7 +12,7 @@ import {
   localDay,
   weekStart,
 } from "./models";
-import { recordPlan } from "./plans";
+import { recordPastVisits, recordPlan } from "./plans";
 import { listServices, recordService } from "./price-list";
 import { recordProperty } from "./properties";
 
@@ -21,7 +21,7 @@ import { recordProperty } from "./properties";
  * the board looks current whenever it is written.
  */
 export interface SampleOptions {
-  /** The ids of the app's clients. Each gets a property, and every fourth a second one. */
+  /** The ids of the app's clients, the first 200 read. Each gets a property, and every fourth a second one. */
   clientIds: string[];
 
   /** The user ids of the people who do the work. They are put in the two sample crews in turn. */
@@ -147,6 +147,9 @@ const WINDOWS = [
 
 /* How many weeks back the sample plans start. */
 const WEEKS_BACK = 6;
+
+/* How many clients the sample data is written for at most: the first ones. */
+const SAMPLE_CLIENTS = 200;
 
 /* The fixed id of a sample row: kind is 1 for a property, 2 for a plan and
    3 for a single job. A second run finds the row by it. */
@@ -330,7 +333,7 @@ export function sample(options: SampleOptions): SampleCounts {
   }
 
   const today = options.today ?? localDay(new Date());
-  const clientIds = [...new Set((options.clientIds ?? []).filter(isId))];
+  const clientIds = [...new Set((options.clientIds ?? []).filter(isId))].slice(0, SAMPLE_CLIENTS);
   const userIds = [...new Set((options.userIds ?? []).filter(isId))];
 
   if (clientIds.length === 0) {
@@ -402,6 +405,8 @@ export function sample(options: SampleOptions): SampleCounts {
         ...WINDOWS[each.n % WINDOWS.length],
         startsOn,
       }, today, planId);
+
+      recordPastVisits(planId, today);
 
       written.push(planId);
       counts.plans += 1;

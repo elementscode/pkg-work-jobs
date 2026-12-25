@@ -241,7 +241,8 @@ app.cron("every day at 5am", "plan jobs", () => workJobs.scheduleGenerateJobs())
 
 Each function is exported from `@elements/work-jobs`. A day is a string such
 as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
-`...View` function throws an `AuthError` with nobody signed in.
+`...View` function throws an `AuthError` with nobody signed in. Each
+`...Page` function takes a `pageSize` from 1 to 200.
 
 | Function | What it does | Access |
 |---|---|---|
@@ -255,21 +256,23 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 | `saveProperty(input: NewProperty): Property`, `archiveProperty(id): Property` | `@rpc`. A `NewProperty` is `{ clientId, name: "Home", addressLine1 }` with the optional `id`, `addressLine2`, `city`, `region`, `postalCode`, `country`, `accessNote` and `status`. Needs `ManageProperties`. | checks access |
 | `saveService(input: NewService): Service`, `archiveService(id): Service` | `@rpc`. A `NewService` is `{ name, durationMinutes }` with the optional `id`, `description`, `priceCents` and `status`. Needs `ManageServices`, and `Bill` for a `priceCents`. | checks access |
 | `saveCrew(input: NewCrew): Crew`, `setCrewMembers(crewId, userIds, leadUserId?): Crew` | `@rpc`. A person is in one crew. Needs `ManageCrews`. | checks access |
-| `savePlan(input: NewPlan): Plan`, `setPlanStatus(id, status: PlanStatus): Plan` | `@rpc`. A `NewPlan` is `{ propertyId, serviceId, startsOn }` with the optional `id`, `crewId`, `everyWeeks`, `weekday` (1 is Monday), `startMinute`, `endMinute`, `endsOn` and `priceCents`. Saving makes the plan's jobs for 8 weeks. A changed, paused or ended plan takes away its coming visits that are still scheduled and hold no note. Needs `ManagePlans`. | checks access |
+| `savePlan(input: NewPlan): Plan`, `setPlanStatus(id, status: PlanStatus): Plan` | `@rpc`. A `NewPlan` is `{ propertyId, serviceId, startsOn }` with the optional `id`, `crewId`, `everyWeeks`, `weekday` (1 is Monday), `startMinute`, `endMinute`, `endsOn` and `priceCents`. Saving makes the plan's jobs for 8 weeks from today, whatever its `startsOn`. A changed, paused or ended plan takes away its coming visits that are still scheduled and hold no note. Needs `ManagePlans`. | checks access |
 | `createInvoiceFor(clientId): string` | `@rpc`. Calls the `createInvoice` hook with `uninvoicedLines(clientId)` inside a `db.tx()` and returns the invoice id. It throws when the hook returns with a job of its lines still uninvoiced. Needs `Bill`. | checks access |
 | `boardDayView(day)`, `boardWeekView(day)`, `crewDayView(day)`, `jobView(id)` | A `LiveView<LiveJob>` of one day (or `"unscheduled"`), one week, the current user's crew's day (null for a person in no crew) and one job. A row has no price. An `update` through a view moves a job as `scheduleJob` does and needs `Schedule`. Each needs `Read`. | checks access |
 | `recordJob`, `recordProperty`, `recordService`, `recordCrew`, `recordCrewMembers`, `recordPlan`, `recordPlanStatus` | The same writes as the `save...` and `set...` functions, for a seed or the app's own code. `recordJob` also takes `scheduledOn`, the window, `crewId`, `source` and `planId`. | no access check: authorize before calling |
 | `findJob(id): JobRow`, `findProperty`, `findService`, `findCrew`, `findPlan` | One row, or a `NotFoundError`. | no access check: authorize before calling |
 | `listJobs(filter?: JobFilter): JobRow[]`, `listJobsPage(filter, page, pageSize)` | Jobs with `propertyName`, `addressLine1`, `city`, `serviceName` and `crewName`, the jobs with no day first, then the latest day first. A `JobFilter` is any of `{ status, crewId, clientId, propertyId, planId, fromOn, toOn, uninvoiced }`. The second returns `{ rows, total }`. | no access check: authorize before calling |
-| `jobsOfClient(clientId): JobRow[]`, `listJobNotes(jobId): JobNote[]` | One customer's jobs, for the customer's page or a portal, and one job's notes. | no access check: authorize before calling |
+| `jobsOfClient(clientId, filter?): JobRow[]` | One customer's jobs in the order of `listJobs`, for the customer's page or a portal: 200 at most. `filter` is any of `{ fromOn, toOn, statuses, limit }`, with a `limit` from 1 to 200. | no access check: authorize before calling |
+| `listJobNotes(jobId): JobNote[]` | One job's notes. | no access check: authorize before calling |
 | `listProperties(filter?)`, `listPropertiesPage(search, clientIds, page, pageSize)`, `propertiesOfClient(clientId)` | Properties by name. The last returns the ones that take jobs. | no access check: authorize before calling |
 | `listServices(status?)`, `listCrews(status?)`, `crewOfUser(userId): Crew \| null` | The price list, the crews with their members, and the crew a person is in. | no access check: authorize before calling |
 | `listPlans(filter?, today?): PlanRow[]`, `listPlansPage(filter, page, pageSize, today?)` | Plans with the names of their property, service and crew and `nextOn`, the day of the next visit. | no access check: authorize before calling |
-| `generateJobs(throughOn): number`, `scheduleGenerateJobs(): string` | Makes each active plan's jobs up to a day, each day once. The second schedules `GenerateJobsJob`, which does it for 8 weeks ahead. | no access check: authorize before calling |
+| `generateJobs(throughOn, today?): number`, `scheduleGenerateJobs(): string` | Makes each active plan's jobs from today up to a day, each day once. A `throughOn` later than 8 weeks after today is read as that day. The second schedules `GenerateJobsJob`, which does it for 8 weeks ahead. | no access check: authorize before calling |
+| `recordPastVisits(planId, today?): number` | For sample data: makes a plan's visits on its days before today, from 52 weeks back at most. A seed calls it after `recordPlan`. | no access check: authorize before calling |
 | `uninvoicedByClient()`, `uninvoicedLines(clientId, throughOn?)`, `uninvoicedLinesByClient()`, `uninvoicedTotals(olderThanOn?)` | The finished jobs no invoice has billed: for each customer, as invoice lines, and added up. | no access check: authorize before calling |
 | `markInvoiced(jobIds, invoiceLineId): number`, `releaseInvoiced(invoiceLineIds): number` | Sets and clears the invoice line of jobs. `markInvoiced` throws and writes nothing when a job is missing, not done or invoiced already. | no access check: authorize before calling |
-| `dayCounts(fromOn, toOn): DayCount[]` | `{ scheduledOn, jobs, done, minutes }` for each day that has a job. | no access check: authorize before calling |
-| `sample(options: SampleOptions): SampleCounts` | Writes a lawn and landscape business for development: a price list, two crews, a property and a plan for each of `clientIds`, and the plans' visits around `today`. It refuses on a deploy machine. | no access check: authorize before calling |
+| `dayCounts(fromOn, toOn): DayCount[]` | `{ scheduledOn, jobs, done, minutes }` for each day that has a job, for 367 days from `fromOn` at most. | no access check: authorize before calling |
+| `sample(options: SampleOptions): SampleCounts` | Writes a lawn and landscape business for development: a price list, two crews, a property and a plan for each of the first 200 `clientIds`, and the plans' visits around `today`. It refuses on a deploy machine. | no access check: authorize before calling |
 | `withoutPrice(row)` | The row with a null `priceCents`. | reads no data |
 
 `@elements/work-jobs/models` exports the types, the enums and functions that

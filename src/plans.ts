@@ -1,5 +1,6 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import {
+  PAGE_LIMIT,
   checkedDay,
   checkedId,
   checkedPrice,
@@ -7,6 +8,8 @@ import {
   isId,
   optionalDay,
   optionalId,
+  pageOffset,
+  rowLimit,
 } from "./checks";
 import { planColumns } from "./columns";
 import { About, authorize, requireUser } from "./configure";
@@ -55,7 +58,8 @@ export function listPlans(
 
 /**
  * One page of the plans that pass a filter, in the order listPlans gives
- * them, and how many plans pass the filter. page counts from 1.
+ * them, and how many plans pass the filter. page counts from 1, and a page
+ * holds 200 plans at most.
  *
  * @server
  */
@@ -66,6 +70,7 @@ export function listPlansPage(
   today: string = localDay(new Date()),
 ): Paged<PlanRow> {
   const where = planFilter(filter);
+  const size = rowLimit(pageSize, PAGE_LIMIT);
 
   const counted = db.query<{ total: number }>`
     select count(*)::int as total
@@ -74,8 +79,8 @@ export function listPlansPage(
   `.firstOrThrow();
 
   const tail = sql`
-    limit ${pageSize}::int
-    offset ${(page - 1) * pageSize}::int
+    limit ${size}::int
+    offset ${pageOffset(page, size)}::bigint
   `;
 
   return {
@@ -329,21 +334,53 @@ function dropComingJobs(planId: string, today: string): void {
   `;
 }
 
-/* Makes a plan's jobs from the day after the last day they were made
-   through, up to throughOn, and returns how many it made. A day that has a
-   job of the plan is skipped. A plan whose property or service is archived
-   makes none, and a job takes the plan's crew only while that crew is in
-   use. */
-function generateForPlan(plan: Plan, throughOn: string): number {
-  const fromOn = plan.generatedThroughOn === null
+/* How many weeks before `today` recordPastVisits goes back at most. */
+const PAST_WEEKS = 52;
+
+/* The last day a run on `today` makes jobs through: HORIZON_WEEKS later. */
+function horizonOf(today: string): string {
+  return addDays(today, HORIZON_WEEKS * 7);
+}
+
+/* Makes a plan's jobs from `today` through throughOn, or through
+   HORIZON_WEEKS after `today` when throughOn is later, and returns how many
+   it made. It starts at the latest of `today`, the plan's first day and the
+   day after the last day the plan's jobs were made through, so a run makes
+   no job before `today` and at most the jobs of HORIZON_WEEKS, whatever the
+   plan's first day and throughOn are. */
+function generateForPlan(plan: Plan, today: string, throughOn: string): number {
+  const horizon = horizonOf(today);
+  const through = throughOn > horizon ? horizon : throughOn;
+  let fromOn = plan.generatedThroughOn === null
     ? plan.startsOn
     : addDays(plan.generatedThroughOn, 1);
 
-  if (throughOn < fromOn) {
+  if (fromOn < today) {
+    fromOn = today;
+  }
+
+  if (through < fromOn) {
     return 0;
   }
 
-  const days = planDays(plan, fromOn, throughOn);
+  const made = insertVisits(plan.id, planDays(plan, fromOn, through));
+
+  db.query`
+    update workJobs.plans pl
+    set generatedThroughOn = ${through}::date
+    where
+      pl.id = ${plan.id}
+      and (pl.generatedThroughOn is null or pl.generatedThroughOn < ${through}::date)
+  `;
+
+  return made;
+}
+
+/* Adds a job of a plan on each of the days, and returns how many it added.
+   A day that has a job of the plan is skipped. A plan that is not active,
+   and one whose property or service is archived, gets none, and a job takes
+   the plan's crew only while that crew is in use. */
+function insertVisits(planId: string, days: string[]): number {
   let made = 0;
 
   if (days.length > 0) {
@@ -398,35 +435,33 @@ function generateForPlan(plan: Plan, throughOn: string): number {
         from unnest(${days}::text[]) as given(visitOn)
       ) visit
       where
-        pl.id = ${plan.id}
+        pl.id = ${planId}
         and pl.status = ${PlanStatus.Active}
       on conflict do nothing
       returning id
     `.length;
   }
 
-  db.query`
-    update workJobs.plans pl
-    set generatedThroughOn = ${throughOn}::date
-    where
-      pl.id = ${plan.id}
-      and (pl.generatedThroughOn is null or pl.generatedThroughOn < ${throughOn}::date)
-  `;
-
   return made;
 }
 
 /**
- * Makes each active plan's jobs up to a day, and returns how many jobs it
- * made. A day that already has a job of the plan is skipped, so a second
- * run makes nothing, and each plan records the day its jobs were made
- * through. A paused or ended plan makes none. An app runs it each morning
- * through GenerateJobsJob.
+ * Makes each active plan's jobs from `today` up to a day, and returns how
+ * many jobs it made. A throughOn later than 8 weeks after `today` is read
+ * as that day, and no job is made before `today`, so one run makes at most
+ * 8 weeks of each plan's jobs. A day that already has a job of the plan is
+ * skipped, so a second run makes nothing, and each plan records the day its
+ * jobs were made through. A paused or ended plan makes none. An app runs it
+ * each morning through GenerateJobsJob. `today` is the server's local day,
+ * and a test or a seed passes its own.
  *
  * @server
  */
-export function generateJobs(throughOn: string): number {
-  const through = checkedDay(throughOn, "The last day");
+export function generateJobs(throughOn: string, today: string = localDay(new Date())): number {
+  const day = checkedDay(today, "Today");
+  const horizon = horizonOf(day);
+  const asked = checkedDay(throughOn, "The last day");
+  const through = asked > horizon ? horizon : asked;
 
   const plans = db.query<Plan>`
     select ${planColumns()}
@@ -442,16 +477,40 @@ export function generateJobs(throughOn: string): number {
   let made = 0;
 
   for (const plan of plans) {
-    made += db.tx(() => generateForPlan(plan, through));
+    made += db.tx(() => generateForPlan(plan, day, through));
   }
 
   return made;
 }
 
 /**
+ * Makes a plan's visits on its days before `today`, for sample data: a
+ * seed or a demo calls it after recordPlan, so a new app has finished work
+ * to show. It is not for a plan a person saves: saving a plan makes no
+ * visit before today. The visits run from the plan's first day, or from 52
+ * weeks before `today` when the plan started earlier, through the day
+ * before `today`. A day that has a job of the plan is skipped. It returns
+ * how many visits it made, and it has no access check.
+ *
+ * @server
+ */
+export function recordPastVisits(planId: string, today: string = localDay(new Date())): number {
+  const day = checkedDay(today, "Today");
+
+  return db.tx(() => {
+    const plan = findPlan(planId);
+    const earliest = addDays(day, -7 * PAST_WEEKS);
+    const fromOn = plan.startsOn < earliest ? earliest : plan.startsOn;
+
+    return insertVisits(plan.id, planDays(plan, fromOn, addDays(day, -1)));
+  });
+}
+
+/**
  * Adds a plan, or with an id changes it, with no access check, and makes
- * its jobs for the next 8 weeks from `today`. An app calls it from a seed
- * or its own code. A stored plan keeps its property, and in a change a
+ * its jobs for the next 8 weeks from `today`: no job before `today`,
+ * whatever the plan's first day is. An app calls it from a seed or its own
+ * code. A stored plan keeps its property, and in a change a
  * field left out keeps its value. A change to a stored plan takes away the
  * plan's visits after `today` that are still only scheduled and makes them
  * again as the plan now says. newId is the id a new plan gets, and null
@@ -519,7 +578,7 @@ export function recordPlan(
       dropComingJobs(stored.id, day);
     }
 
-    generateForPlan(findPlan(id), addDays(day, HORIZON_WEEKS * 7));
+    generateForPlan(findPlan(id), day, horizonOf(day));
 
     return findPlan(id);
   });
@@ -563,7 +622,7 @@ export function recordPlanStatus(
           and pl.generatedThroughOn < ${day}::date
       `;
 
-      generateForPlan(findPlan(stored.id), addDays(day, HORIZON_WEEKS * 7));
+      generateForPlan(findPlan(stored.id), day, horizonOf(day));
     } else {
       dropComingJobs(stored.id, day);
     }

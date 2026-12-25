@@ -1,5 +1,6 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import {
+  PAGE_LIMIT,
   TEXT_LIMIT,
   capped,
   checkedDay,
@@ -11,6 +12,8 @@ import {
   isId,
   optionalDay,
   optionalId,
+  pageOffset,
+  rowLimit,
   typed,
 } from "./checks";
 import { jobColumns, lastRank } from "./columns";
@@ -25,9 +28,11 @@ import {
 } from "./configure";
 import { crewOfUser, storedCrew } from "./crews";
 import {
+  ClientJobsFilter,
   ClientOption,
   CrewStatus,
   DayCount,
+  JOB_STATUSES,
   Job,
   JobChange,
   JobFilter,
@@ -43,6 +48,7 @@ import {
   RecordedJob,
   ServiceStatus,
   WorkJobsAction,
+  addDays,
   localDay,
 } from "./models";
 import { storedService } from "./price-list";
@@ -133,12 +139,14 @@ export function listJobs(filter: JobFilter = {}): JobRow[] {
 
 /**
  * One page of the jobs that pass a filter, in the order listJobs gives
- * them, and how many jobs pass the filter. page counts from 1.
+ * them, and how many jobs pass the filter. page counts from 1, and a page
+ * holds 200 jobs at most.
  *
  * @server
  */
 export function listJobsPage(filter: JobFilter, page: number, pageSize: number): Paged<JobRow> {
   const where = jobFilter(filter);
+  const size = rowLimit(pageSize, PAGE_LIMIT);
 
   const counted = db.query<{ total: number }>`
     select count(*)::int as total
@@ -148,8 +156,8 @@ export function listJobsPage(filter: JobFilter, page: number, pageSize: number):
 
   const tail = sql`
     ${listOrder()}
-    limit ${pageSize}::int
-    offset ${(page - 1) * pageSize}::int
+    limit ${size}::int
+    offset ${pageOffset(page, size)}::bigint
   `;
 
   return {
@@ -188,29 +196,59 @@ export function findJob(id: string): JobRow {
   return job;
 }
 
+/* How many jobs jobsOfClient returns at most. */
+const CLIENT_JOBS_LIMIT = 200;
+
+/* How many days after its first day dayCounts reads at most. */
+const DAY_COUNTS_DAYS = 366;
+
 /**
- * Every job of one client, as listJobs gives them, for the client's page
- * or a customer's own list of visits. A client id that is not the text of
- * an id has none. Each job carries its price.
+ * The jobs of one client, as listJobs gives them, for the client's page or
+ * a customer's own list of visits: 200 at most, the jobs with no day
+ * first, then the latest day first, and within a day by the place on the
+ * board, the highest number first, and last the id. `filter` keeps the
+ * jobs from a day, through a day and in the statuses named, and `limit`
+ * asks for fewer, from 1 to 200. A client id that is not the text of an id
+ * has none. Each job carries its price.
  *
  * @server
  */
-export function jobsOfClient(clientId: string): JobRow[] {
+export function jobsOfClient(clientId: string, filter: ClientJobsFilter = {}): JobRow[] {
   if (!isId(clientId)) {
     return [];
   }
 
-  return listJobs({ clientId });
+  const filters = [jobFilter({ clientId, fromOn: filter.fromOn, toOn: filter.toOn })];
+
+  if (filter.statuses !== undefined) {
+    const given = Array.isArray(filter.statuses) ? filter.statuses : [];
+    const statuses = JOB_STATUSES.filter((status) => given.includes(status));
+
+    filters.push(sql`j.status = any(${statuses}::text[])`);
+  }
+
+  const tail = sql`
+    ${listOrder()}
+    limit ${rowLimit(filter.limit, CLIENT_JOBS_LIMIT)}::int
+  `;
+
+  return db.query<JobRow>(selectJobs(sql.join(filters, sql` and `), tail)).all();
 }
 
 /**
  * For each day from fromOn to toOn that has a job: how many jobs it has
  * that are not canceled, how many of them are done, and the minutes they
- * take.
+ * take. It reads 367 days at most: a toOn later than 366 days after fromOn
+ * is read as that day.
  *
  * @server
  */
 export function dayCounts(fromOn: string, toOn: string): DayCount[] {
+  const first = checkedDay(fromOn, "The first day");
+  const asked = checkedDay(toOn, "The last day");
+  const latest = addDays(first, DAY_COUNTS_DAYS);
+  const last = asked > latest ? latest : asked;
+
   return db.query<DayCount>`
     select
       j.scheduledOn::text as scheduledOn,
@@ -219,8 +257,8 @@ export function dayCounts(fromOn: string, toOn: string): DayCount[] {
       sum(j.durationMinutes)::int as minutes
     from workJobs.jobs j
     where
-      j.scheduledOn >= ${checkedDay(fromOn, "The first day")}::date
-      and j.scheduledOn <= ${checkedDay(toOn, "The last day")}::date
+      j.scheduledOn >= ${first}::date
+      and j.scheduledOn <= ${last}::date
       and j.status <> ${JobStatus.Canceled}
     group by j.scheduledOn
     order by j.scheduledOn

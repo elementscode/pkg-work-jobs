@@ -22,7 +22,7 @@ import {
 import { CrewStatus, Job, JobSource, JobStatus, PropertyStatus, ServiceStatus } from "./models";
 import { recordService } from "./price-list";
 import { recordProperty } from "./properties";
-import { ADA, HARBOR, LINE_ONE, NORTHWIND, NO_ID, crew, ground, job, property, service, setUp } from "./test-data";
+import { ADA, HARBOR, LINE_ONE, NORTHWIND, NO_ID, crew, ground, job, person, property, service, setUp } from "./test-data";
 
 /* A Monday no other test file uses, and the day after it. */
 const DAY = "2031-08-04";
@@ -373,6 +373,65 @@ test("jobs", () => {
       { scheduledOn: DAY, jobs: 2, done: 1, minutes: 90 },
       { scheduledOn: NEXT_DAY, jobs: 1, done: 0, minutes: 45 },
     ]);
+  });
+
+  test("jobsOfClient returns at most its limit, 200 with none, in the order of listJobs, and keeps the days and statuses named", () => {
+    const client = { id: person(), name: "Many Visits" };
+
+    setUp({ clients: () => [client] });
+
+    const made = { property: property(client.id), service: service(), crew: crew() };
+    const queued = job(made);
+    const monday = job(made, { scheduledOn: DAY, crewId: made.crew.id });
+    const tuesday = job(made, { scheduledOn: NEXT_DAY, crewId: made.crew.id });
+    const done = recordFinish(recordStart(job(made, { scheduledOn: DAY, crewId: made.crew.id }).id).id);
+    const ids = (jobs: Job[]) => jobs.map((each) => each.id);
+
+    equal(ids(jobsOfClient(client.id)), [queued.id, tuesday.id, monday.id, done.id]);
+    equal(ids(jobsOfClient(client.id, { limit: 2 })), [queued.id, tuesday.id]);
+    equal(ids(jobsOfClient(client.id, { statuses: [JobStatus.Scheduled, JobStatus.InProgress] })), [tuesday.id, monday.id]);
+    equal(ids(jobsOfClient(client.id, { statuses: [JobStatus.Done], limit: 20 })), [done.id]);
+    equal(ids(jobsOfClient(client.id, { statuses: [] })), []);
+    equal(ids(jobsOfClient(client.id, { fromOn: NEXT_DAY })), [tuesday.id]);
+    equal(ids(jobsOfClient(client.id, { toOn: DAY })), [monday.id, done.id]);
+
+    for (let n = 0; n < 201; n += 1) {
+      job(made);
+    }
+
+    const every = ids(listJobs({ clientId: client.id }));
+    const capped = ids(jobsOfClient(client.id));
+
+    equal([every.length, capped.length], [205, 200]);
+    equal(capped, every.slice(0, 200), "the first 200 in the order of listJobs");
+    equal(jobsOfClient(client.id, { limit: 100000 }).length, 200, "a limit over 200 is 200");
+    equal(jobsOfClient(client.id, { limit: 0 }).length, 200, "a limit that is no count is 200");
+    equal(ids(jobsOfClient(client.id, { limit: 3 })), every.slice(0, 3));
+  });
+
+  test("a page holds 200 rows at most, and dayCounts reads 367 days at most", () => {
+    const client = { id: person(), name: "Long Range" };
+
+    setUp({ clients: () => [client] });
+
+    const made = { property: property(client.id), service: service(), crew: crew() };
+    const far = "2036-02-04";
+
+    for (let n = 0; n < 203; n += 1) {
+      job(made);
+    }
+
+    const page = listJobsPage({ clientId: client.id }, 1, 100000);
+
+    equal([page.total, page.rows.length], [203, 200]);
+    equal(listJobsPage({ clientId: client.id }, 2, 100000).rows.length, 3);
+    equal(listJobsPage({ clientId: client.id }, -4, 2).rows.length, 2, "a page that is no page is the first");
+
+    // 2036-02-04 is 366 days after 2035-02-03, and the day after it is out of reach.
+    job(made, { scheduledOn: far });
+    job(made, { scheduledOn: "2036-02-05" });
+
+    equal(dayCounts("2035-02-03", "2099-01-01").map((count) => count.scheduledOn), [far]);
   });
 
   test("recordJob changes a stored job and moves it when it names a day or a crew", () => {

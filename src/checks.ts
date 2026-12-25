@@ -18,6 +18,34 @@ export const ADDRESS_LIMIT = 200;
 /* The longest instructions, access note or description, in characters. */
 export const TEXT_LIMIT = 4000;
 
+/* The most rows one page of a list holds. */
+export const PAGE_LIMIT = 200;
+
+/**
+ * How many rows a query returns at most: the number given when it is a
+ * whole number from 1 to `most`, and `most` for any other value.
+ */
+export function rowLimit(given: unknown, most: number): number {
+  if (typeof given !== "number" || !Number.isInteger(given) || given < 1 || given > most) {
+    return most;
+  }
+
+  return given;
+}
+
+/**
+ * How many rows a page of a list skips. `page` counts from 1, and a value
+ * that is not a whole number of 1 or more is the first page. `rows` is the
+ * page's size, already checked with rowLimit.
+ */
+export function pageOffset(page: unknown, rows: number): number {
+  if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) {
+    return 0;
+  }
+
+  return Math.min((page - 1) * rows, Number.MAX_SAFE_INTEGER);
+}
+
 /* How many characters the text of a row id has. */
 const ID_LENGTH = 36;
 

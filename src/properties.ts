@@ -1,5 +1,6 @@
 import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import {
+  PAGE_LIMIT,
   TEXT_LIMIT,
   addressPart,
   capped,
@@ -7,6 +8,8 @@ import {
   checkedName,
   isId,
   optionalId,
+  pageOffset,
+  rowLimit,
 } from "./checks";
 import { propertyColumns } from "./columns";
 import { authorize, clientOptions, hasClients, requireUser } from "./configure";
@@ -59,7 +62,8 @@ const SEARCH_LIMIT = 100;
  * finds. The search is text of the property's name, its street or its
  * city, without regard to case, and empty text finds every property.
  * clientIds are the clients whose own name matched the search, from the
- * app's clients hook: their properties are found too. page counts from 1.
+ * app's clients hook: their properties are found too. page counts from 1,
+ * and a page holds 200 properties at most.
  *
  * @server
  */
@@ -71,6 +75,7 @@ export function listPropertiesPage(
 ): Paged<Property> {
   const text = search.trim().slice(0, SEARCH_LIMIT);
   const owners = clientIds.filter(isId);
+  const size = rowLimit(pageSize, PAGE_LIMIT);
 
   const where = text === "" ? sql`true` : sql`
     (
@@ -96,8 +101,8 @@ export function listPropertiesPage(
       lower(p.name),
       lower(p.addressLine1),
       p.id
-    limit ${pageSize}::int
-    offset ${(page - 1) * pageSize}::int
+    limit ${size}::int
+    offset ${pageOffset(page, size)}::bigint
   `.all();
 
   return { rows, total: counted.total };

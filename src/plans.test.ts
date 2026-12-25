@@ -3,7 +3,7 @@ import { recordCrew } from "./crews";
 import { GenerateJobsJob } from "./jobs/generate-jobs";
 import { listJobs, recordCancel, recordFinish, recordStart, scheduleJob } from "./jobs";
 import { CrewStatus, JobSource, JobStatus, PlanStatus, PropertyStatus, addDays, localDay, planDays, weekStart, weekdayOf } from "./models";
-import { findPlan, generateJobs, listPlans, recordPlan, recordPlanStatus, savePlan, setPlanStatus } from "./plans";
+import { findPlan, generateJobs, listPlans, recordPastVisits, recordPlan, recordPlanStatus, savePlan, setPlanStatus } from "./plans";
 import { recordProperty } from "./properties";
 import { Ground, HARBOR, NO_ID, crew, ground, service, setUp } from "./test-data";
 
@@ -74,19 +74,20 @@ test("plans", () => {
     const plan = weekly(made);
     const first = days(plan.id);
 
-    generateJobs(HORIZON);
-    generateJobs(HORIZON);
+    generateJobs(HORIZON, TODAY);
+    generateJobs(HORIZON, TODAY);
 
     equal(days(plan.id), first, "a second and a third run make nothing");
 
-    generateJobs("2032-03-15");
-    generateJobs("2032-03-15");
+    // Two weeks later the morning run makes the two weeks that came into reach.
+    generateJobs("2032-03-15", "2032-01-19");
+    generateJobs("2032-03-15", "2032-01-19");
 
     equal(days(plan.id), [...first, "2032-03-08", "2032-03-15"]);
     equal(findPlan(plan.id).generatedThroughOn, "2032-03-15");
 
     // An earlier day makes nothing and leaves the plan's day where it is.
-    generateJobs("2032-02-01");
+    generateJobs("2032-02-01", "2032-01-19");
     equal([days(plan.id).length, findPlan(plan.id).generatedThroughOn], [11, "2032-03-15"]);
   });
 
@@ -111,7 +112,7 @@ test("plans", () => {
       where id = ${plan.id}
     `;
 
-    generateJobs("2032-02-02");
+    generateJobs("2032-02-02", "2032-01-10");
 
     equal(days(plan.id), ["2032-01-06", "2032-01-12", "2032-01-19", "2032-01-26", "2032-02-02"]);
     equal(listJobs({ planId: plan.id, status: JobStatus.Canceled }).map((each) => each.scheduledOn), ["2032-01-12"]);
@@ -125,7 +126,7 @@ test("plans", () => {
 
     equal(days(plan.id), ["2032-01-08", "2032-01-22", "2032-02-05"]);
 
-    generateJobs("2032-06-01");
+    generateJobs("2032-06-01", "2032-04-10");
 
     equal(days(plan.id), ["2032-01-08", "2032-01-22", "2032-02-05"], "nothing after endsOn");
     equal(findPlan(plan.id).endsOn, "2032-02-10");
@@ -148,7 +149,7 @@ test("plans", () => {
     equal(paused.status, PlanStatus.Paused);
     equal(days(plan.id), [TODAY, "none"]);
 
-    generateJobs("2032-04-01");
+    generateJobs("2032-04-01", "2032-02-10");
     equal(days(plan.id), [TODAY, "none"], "a paused plan makes none");
 
     const resumed = recordPlanStatus(plan.id, PlanStatus.Active, "2032-02-03");
@@ -158,7 +159,7 @@ test("plans", () => {
     equal(resumed.generatedThroughOn, addDays("2032-02-03", 56));
 
     recordPlanStatus(plan.id, PlanStatus.Ended, "2032-02-10");
-    generateJobs("2032-09-01");
+    generateJobs("2032-09-01", "2032-07-10");
 
     equal(days(plan.id), [TODAY, "2032-02-09", "none"]);
     equal(sentence(() => recordPlanStatus(plan.id, "stopped" as PlanStatus)), "A plan is active, paused or ended.");
@@ -217,7 +218,7 @@ test("plans", () => {
       status: PropertyStatus.Archived,
     });
 
-    generateJobs("2032-02-09");
+    generateJobs("2032-02-09", "2032-01-27");
 
     const later = listJobs({ planId: plan.id, fromOn: "2032-02-01" });
 
@@ -252,6 +253,62 @@ test("plans", () => {
     equal(sentence(() => savePlan({ ...fresh, crewId: retired.id })), "An archived crew takes no jobs.");
     equal(sentence(() => savePlan({ ...fresh, priceCents: -5 })), "A price must be a whole number of cents, zero or more.");
     assert(throws(() => findPlan(NO_ID)) instanceof NotFoundError, "no plan");
+  });
+
+  test("a plan saved with a first day far in the past makes no job before today, and 8 weeks of jobs at most", () => {
+    setUp();
+
+    const made = ground();
+    const today = localDay(new Date());
+    const plan = savePlan({ propertyId: made.property.id, serviceId: made.service.id, startsOn: "1990-01-01", everyWeeks: 1 });
+    const visits = days(plan.id);
+
+    equal(visits, planDays(plan, today, addDays(today, 56)));
+    assert(visits.length >= 8 && visits.length <= 9, `8 weeks of visits: ${visits.length}`);
+    assert(visits.every((day) => day >= today), `no visit before today: ${visits[0]}`);
+    equal(findPlan(plan.id).generatedThroughOn, addDays(today, 56));
+
+    // The first visit from a day is worked out from a first day however far back.
+    equal(planDays({ everyWeeks: 2, weekday: 1, startsOn: "0001-01-01", endsOn: null }, TODAY, "2032-02-02"), ["2032-01-12", "2032-01-26"]);
+    equal(planDays({ everyWeeks: 1, weekday: 1, startsOn: "0001-01-01", endsOn: null }, "0001-01-01", "9999-12-31").length, 366);
+    equal(planDays({ everyWeeks: 0, weekday: 1, startsOn: TODAY, endsOn: null }, TODAY, HORIZON), []);
+  });
+
+  test("generateJobs with a day far ahead makes no job past 8 weeks from today, and none before today", () => {
+    setUp();
+
+    const made = ground();
+
+    // A plan saved long before its first day, whose jobs were never made.
+    const plan = recordPlan({ propertyId: made.property.id, serviceId: made.service.id, startsOn: "2031-11-03" }, "2031-01-06");
+
+    equal(days(plan.id), []);
+
+    generateJobs("2099-12-31", TODAY);
+
+    equal(days(plan.id), planDays(plan, TODAY, HORIZON));
+    equal([days(plan.id).length, days(plan.id)[0], days(plan.id)[8]], [9, TODAY, HORIZON]);
+    equal(findPlan(plan.id).generatedThroughOn, HORIZON);
+  });
+
+  test("recordPastVisits makes a sample plan's visits before today, a year back at most, each once", () => {
+    setUp();
+
+    const made = ground();
+    const old = ground();
+    const plan = recordPlan({ propertyId: made.property.id, serviceId: made.service.id, startsOn: "2031-11-24" }, TODAY);
+    const ahead = days(plan.id);
+
+    equal(ahead[0], TODAY);
+    equal(recordPastVisits(plan.id, TODAY), 6);
+    equal(recordPastVisits(plan.id, TODAY), 0, "a second call makes none");
+    equal(days(plan.id), [...planDays(plan, "2031-11-24", "2032-01-04"), ...ahead]);
+
+    const long = recordPlan({ propertyId: old.property.id, serviceId: old.service.id, startsOn: "1990-01-01" }, TODAY);
+
+    equal(recordPastVisits(long.id, TODAY), 52);
+    equal(days(long.id)[0], addDays(TODAY, -364));
+    assert(throws(() => recordPastVisits(NO_ID, TODAY)) instanceof NotFoundError, "no plan");
   });
 
   test("setPlanStatus pauses and resumes a plan, and listPlans names each plan's next visit", () => {

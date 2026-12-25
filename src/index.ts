@@ -48,6 +48,7 @@ export {
   generateJobs,
   listPlans,
   listPlansPage,
+  recordPastVisits,
   recordPlan,
   recordPlanStatus,
   savePlan,

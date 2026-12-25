@@ -195,9 +195,9 @@ test("two people on one job", () => {
       const plan = recordPlan({ propertyId: made.property.id, serviceId: made.service.id, startsOn: DAY }, "2020-01-01");
 
       const runs = await Promise.all([
-        attempt(() => generateJobs("2032-08-02")),
-        attempt(() => generateJobs("2032-08-02")),
-        attempt(() => generateJobs("2032-08-02")),
+        attempt(() => generateJobs("2032-08-02", DAY)),
+        attempt(() => generateJobs("2032-08-02", DAY)),
+        attempt(() => generateJobs("2032-08-02", DAY)),
       ]);
 
       equal(runs.map((run) => run.error), [null, null, null]);
