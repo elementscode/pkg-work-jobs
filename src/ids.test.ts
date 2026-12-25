@@ -377,6 +377,7 @@ test("ids", () => {
       jobView(SCHEDULED_ID);
     }
 
-    equal(seen, [CREW_ID, null, null]);
+    // jobView asks the hook twice for each user: about the job, and about the job with no crew.
+    equal(seen, [CREW_ID, CREW_ID, null, null, null, null]);
   });
 });

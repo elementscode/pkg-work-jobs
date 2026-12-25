@@ -1,6 +1,6 @@
 import { ForbiddenError, LiveTable, LiveView, NotFoundError, Sql, db, sql } from "@elements/app";
 import { checkedDay, isId, optionalDay, optionalId } from "./checks";
-import { aboutJob, authorize, requireUser } from "./configure";
+import { aboutJob, allowed, authorize, requireUser } from "./configure";
 import { crewOfUser } from "./crews";
 import { authorizeMove, checkedRank, recordSchedule, storedJob } from "./jobs";
 import { JobStatus, LiveJob, UNSCHEDULED, WorkJobsAction, weekStart } from "./models";
@@ -224,6 +224,13 @@ export function crewDayView(day: string): LiveView<LiveJob> | null {
  * gets the ForbiddenError a stored job gives, and a caller it allows gets a
  * NotFoundError.
  *
+ * The hook is then asked about the same job with no crew. A caller it
+ * refuses that second time may read the job only because of its crew, and
+ * that caller's view is opened on the job and that crew: when the job goes
+ * to another crew the row leaves the view, and an update through the view
+ * finds no job. A caller the hook allows with no crew, such as the office,
+ * gets a view of the job alone, which holds the job whatever its crew is.
+ *
  * @server
  */
 export function jobView(id: string): LiveView<LiveJob> {
@@ -231,8 +238,13 @@ export function jobView(id: string): LiveView<LiveJob> {
 
   const jobId = sentId(id, "job");
   const stored = named(storedJob(jobId), WorkJobsAction.Read, {}, "job");
+  const about = aboutJob(stored);
 
-  authorize(WorkJobsAction.Read, aboutJob(stored));
+  authorize(WorkJobsAction.Read, about);
+
+  if (stored.crewId !== null && !allowed(WorkJobsAction.Read, { ...about, crewId: null })) {
+    return liveJobs.view({ id: stored.id, crewId: stored.crewId });
+  }
 
   return liveJobs.view({ id: stored.id });
 }

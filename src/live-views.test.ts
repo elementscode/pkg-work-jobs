@@ -1,6 +1,6 @@
-import { NotFoundError, Session, test, assert, equal, db, session } from "@elements/app";
+import { ForbiddenError, NotFoundError, Session, test, assert, equal, throws, db, session } from "@elements/app";
 import { recordCrewMembers } from "./crews";
-import { findJob, recordCancel } from "./jobs";
+import { findJob, recordCancel, scheduleJob } from "./jobs";
 import { boardDayView, boardWeekView, crewDayView, jobView, liveJobs } from "./live";
 import { JobStatus, LiveJob, UNSCHEDULED } from "./models";
 import { crew, ground, job, person, setUp } from "./test-data";
@@ -167,6 +167,53 @@ test("live views", () => {
     equal(liveJobs.view({ id: gone.id }).length, 0);
     assert(!numbers(liveJobs.view({ boardDay: MONDAY })).includes(gone.number), "the day view leaves it out");
     equal(liveJobs.view({}).length, 0, "a view opened on nothing holds nothing");
+  });
+
+  test("a crew member's view of a job is opened on the job's crew, and no longer holds the job once the office gives it to another crew", async () => {
+    const member = person();
+    const office = person();
+    let me = member;
+
+    // The office reads every job. Anyone else reads a job of their own crew.
+    setUp({
+      currentUserId: () => me,
+      authorize: (action, about) => {
+        return about.userId === office || (about.crewId !== null && about.crewId === about.userCrewId);
+      },
+    });
+
+    const made = ground();
+    const south = crew("South");
+    const visit = job(made, { scheduledOn: MONDAY, crewId: made.crew.id });
+
+    recordCrewMembers(made.crew.id, [member]);
+
+    const mine = jobView(visit.id);
+    const row = mine.get(visit.id) as LiveJob;
+
+    equal(mine.partition, { id: visit.id, crewId: made.crew.id });
+    equal([numbers(mine), row.crewId], [[visit.number], made.crew.id]);
+
+    me = office;
+
+    const theirs = jobView(visit.id);
+
+    equal(theirs.partition, { id: visit.id });
+    scheduleJob(visit.id, { crewId: south.id });
+    equal(stored(visit.id).crewId, south.id);
+
+    // The crew member's view, read again, holds no job. The office's does.
+    equal(numbers(liveJobs.view(mine.partition)), []);
+    equal(numbers(liveJobs.view(theirs.partition)), [visit.number]);
+
+    // The page the crew member still has open writes through its old view.
+    me = member;
+
+    const refused = await refusal(fromBrowser(mine.partition, { ...row, boardRank: 9 }));
+
+    assert(refused instanceof NotFoundError, `got ${refused}`);
+    equal(stored(visit.id).crewId, south.id);
+    assert(throws(() => jobView(visit.id)) instanceof ForbiddenError, "the job is another crew's now");
   });
 
   test("an update through a day view gives the job a crew and a place, and the row returned is the stored one", () => {
