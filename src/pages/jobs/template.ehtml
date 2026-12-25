@@ -1,0 +1,380 @@
+import "./style.css";
+import type { JobsData, JobsFilter, JobsLinks } from "./index";
+import { redirect } from "@elements/app";
+import { Badge } from "@elements/ui/badge";
+import { Button, ButtonLink } from "@elements/ui/button";
+import { Checkbox } from "@elements/ui/checkbox";
+import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
+import { Field } from "@elements/ui/field";
+import { Input } from "@elements/ui/input";
+import { Label } from "@elements/ui/label";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
+import { Textarea } from "@elements/ui/textarea";
+import { ToolbarForm } from "@elements/ui/toolbar";
+import { saveJob } from "../../jobs";
+import {
+  JOB_STATUSES,
+  JobRow,
+  clientName,
+  dollarsText,
+  formatCents,
+  formatDay,
+  formatWindow,
+  jobStatusName,
+  jobStatusVariant,
+  listQuery,
+  parseDollars,
+} from "../../models";
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/* The New job form. */
+interface NewJobForm {
+  open: boolean;
+  clientId: string;
+  propertyId: string;
+  serviceId: string;
+  instructions: string;
+  price: string;
+  saving: boolean;
+
+  /* What is wrong, and the field it is about. An empty field is a refusal
+     by the server, shown over the buttons. */
+  error: string;
+  errorField: "" | "property" | "service" | "price";
+}
+
+/* The id of the filters, which the table follows. A filter or a page is
+   asked for with this id as the address's fragment, so the browser keeps
+   the filters and the table in view. */
+const LIST_ID = "work-jobs-jobs-list";
+
+const NO_FILTER: JobsFilter = { status: "", crew: "", client: "", from: "", to: "", uninvoiced: "" };
+
+const STATUS_CHOICES: Choice[] = [{ value: "", label: "Any status" }].concat(
+  JOB_STATUSES.map((status) => ({ value: status, label: jobStatusName(status) })),
+);
+
+/**
+ * The query string of the jobs page with a filter and a page, as a link
+ * relative to the jobs page: `?status=done&page=2`.
+ */
+export function jobsQuery(filter: JobsFilter, page: number = 1): string {
+  return listQuery(
+    {
+      status: filter.status,
+      crew: filter.crew,
+      client: filter.client,
+      from: filter.from,
+      to: filter.to,
+      uninvoiced: filter.uninvoiced,
+    },
+    page,
+  );
+}
+
+function isFiltered(filter: JobsFilter): boolean {
+  return Object.values(filter).some((value) => value !== "");
+}
+
+function crewChoices(data: JobsData): Choice[] {
+  return [{ value: "", label: "Every crew" }].concat(
+    data.crews.map((crew) => ({ value: crew.id, label: crew.name })),
+  );
+}
+
+function clientChoices(data: JobsData, first: string): Choice[] {
+  return [{ value: "", label: first }].concat(
+    data.clients.map((client) => ({ value: client.id, label: client.name })),
+  );
+}
+
+/* The properties of the form's customer. */
+function propertyChoices(data: JobsData, form: NewJobForm): Choice[] {
+  const own = data.properties.filter((property) => property.clientId === form.clientId);
+
+  return [{ value: "", label: "Choose a property" }].concat(
+    own.map((property) => ({ value: property.id, label: `${property.name}, ${property.addressLine1}` })),
+  );
+}
+
+function serviceChoices(data: JobsData): Choice[] {
+  return [{ value: "", label: "Choose a service" }].concat(
+    data.services.map((service) => ({ value: service.id, label: service.name })),
+  );
+}
+
+/* The price a job of the form's service gets when the field is left empty. */
+function servicePrice(data: JobsData, form: NewJobForm): string {
+  return dollarsText(data.services.find((service) => service.id === form.serviceId)?.priceCents ?? null);
+}
+
+/* A filter that changes asks for the page again with the filters in its
+   address. */
+function submitFilters(event: Event): void {
+  (event.target as HTMLSelectElement).form?.requestSubmit();
+}
+
+/* A property belongs to one customer, so a new customer takes its one
+   property, or none when it has several. */
+function onClientChange(data: JobsData, form: NewJobForm, event: Event): void {
+  form.clientId = (event.target as HTMLSelectElement).value;
+
+  const own = data.properties.filter((property) => property.clientId === form.clientId);
+
+  form.propertyId = own.length === 1 ? own[0].id : "";
+}
+
+function errorOf(form: NewJobForm, field: NewJobForm["errorField"]): string {
+  return form.errorField === field ? form.error : "";
+}
+
+function refuse(form: NewJobForm, field: NewJobForm["errorField"], error: string): void {
+  form.errorField = field;
+  form.error = error;
+}
+
+/* Adds the job and opens its page, at the address the app's links give
+   for the new job's id. */
+function onAdd(data: JobsData, links: JobsLinks, form: NewJobForm): void {
+  let priceCents: number | undefined = undefined;
+
+  refuse(form, "", "");
+
+  if (form.propertyId === "") {
+    refuse(form, "property", "Choose a property.");
+
+    return;
+  }
+
+  if (form.serviceId === "") {
+    refuse(form, "service", "Choose a service.");
+
+    return;
+  }
+
+  if (data.canBill && form.price.trim() !== "") {
+    const typed = parseDollars(form.price);
+
+    if (typed === null) {
+      refuse(form, "price", "A price is an amount such as 65 or 65.50.");
+
+      return;
+    }
+
+    priceCents = typed;
+  }
+
+  form.saving = true;
+
+  try {
+    const saved = saveJob({
+      propertyId: form.propertyId,
+      serviceId: form.serviceId,
+      instructions: form.instructions,
+      priceCents,
+    });
+
+    redirect(links.job(saved.id));
+  } catch (err) {
+    refuse(form, "", (err as Error).message);
+    form.saving = false;
+  }
+}
+
+function summary(data: JobsData): string {
+  return data.total === 1 ? "1 job" : `${data.total} jobs`;
+}
+
+/**
+ * The content of the jobs page: the filters, then a table of the jobs that
+ * pass them, one page at a time, and for a person with the ManageJobs
+ * action a form that adds a job. The price column is drawn for a person
+ * with the Bill action. data is what the page's load function returns.
+ * links is where the app routes the page of a job, of a property and of a
+ * customer.
+ */
+<Jobs (
+  data: JobsData,
+  links: JobsLinks,
+  private form: NewJobForm = {
+    open: false,
+    clientId: "",
+    propertyId: "",
+    serviceId: "",
+    instructions: "",
+    price: "",
+    saving: false,
+    error: "",
+    errorField: "",
+  },
+)>
+  <div class="work-jobs-jobs stack is-lg">
+    <PageHeader title={data.title}>
+      <Button e:if={data.canManage} slot="actions" variant="primary" onclick={() => form.open = true}>
+        New job
+      </Button>
+    </PageHeader>
+
+    <ToolbarForm id={LIST_ID} action={`#${LIST_ID}`} label="Filter jobs" summary={summary(data)}>
+      <NativeSelect
+        name="status"
+        value={data.filter.status}
+        options={STATUS_CHOICES}
+        aria-label="Status"
+        onchange={submitFilters}
+      />
+
+      <NativeSelect
+        name="crew"
+        value={data.filter.crew}
+        options={crewChoices(data)}
+        aria-label="Crew"
+        onchange={submitFilters}
+      />
+
+      <NativeSelect
+        name="client"
+        value={data.filter.client}
+        options={clientChoices(data, "Every customer")}
+        aria-label="Customer"
+        onchange={submitFilters}
+      />
+
+      <Field label="From" reserveError={false}>
+        <Input type="date" name="from" value={data.filter.from} />
+      </Field>
+
+      <Field label="To" reserveError={false}>
+        <Input type="date" name="to" value={data.filter.to} />
+      </Field>
+
+      <Label class="work-jobs-jobs-check">
+        <Checkbox name="uninvoiced" value="1" checked={data.filter.uninvoiced === "1"} onchange={submitFilters} />
+        Not invoiced
+      </Label>
+
+      <ButtonLink
+        slot="actions"
+        variant="ghost"
+        href={`${jobsQuery(NO_FILTER)}#${LIST_ID}`}
+        disabled={!isFiltered(data.filter)}
+      >
+        Clear filters
+      </ButtonLink>
+      <Button slot="actions" type="submit" variant="outline">Filter</Button>
+    </ToolbarForm>
+
+    <TableFrame
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.total}
+      href={(page: number) => `${jobsQuery(data.filter, page)}#${LIST_ID}`}
+      filtered={isFiltered(data.filter)}
+      emptyTitle="No jobs yet."
+      filteredTitle="No jobs match the filters."
+    >
+      <Table label="Jobs">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Job</TableHead>
+              <TableHead>Day</TableHead>
+              <TableHead>Customer</TableHead>
+              <TableHead>Service</TableHead>
+              <TableHead>Crew</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead e:if={data.canBill} align="end">Price</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={job of data.jobs} e:key={(job: JobRow) => job.id}>
+              <TableCell class="work-jobs-jobs-number">
+                <a class="link-action" href={links.job(job.id)}>{job.number}</a>
+              </TableCell>
+              <TableCell>
+                <span class="work-jobs-jobs-first">
+                  {job.scheduledOn === null ? "No day" : formatDay(job.scheduledOn)}
+                </span>
+                <span class="work-jobs-jobs-second">{formatWindow(job.startMinute, job.endMinute)}</span>
+              </TableCell>
+              <TableCell wrap>
+                <span class="work-jobs-jobs-first">
+                  <a e:if={links.client !== null} href={links.client(job.clientId)}>
+                    {clientName(data.clients, job.clientId)}
+                  </a>
+                  <span e:else>{clientName(data.clients, job.clientId)}</span>
+                </span>
+                <a class="work-jobs-jobs-second" href={links.property(job.propertyId)}>
+                  {job.propertyName}, {job.addressLine1}
+                </a>
+              </TableCell>
+              <TableCell wrap>{job.serviceName}</TableCell>
+              <TableCell>{job.crewName ?? ""}</TableCell>
+              <TableCell>
+                <Badge variant={jobStatusVariant(job.status)}>{jobStatusName(job.status)}</Badge>
+              </TableCell>
+              <TableCell e:if={data.canBill} align="end" class="work-jobs-jobs-number">
+                {job.priceCents === null ? "" : formatCents(job.priceCents, data.currency)}
+              </TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
+
+    <Dialog e:if={data.canManage} open={form.open} title="New Job">
+      <form class="work-jobs-jobs-form" novalidate onsubmit={() => onAdd(data, links, form)}>
+        <Field label="Customer">
+          <NativeSelect
+            name="clientId"
+            value={form.clientId}
+            options={clientChoices(data, "Choose a customer")}
+            block
+            onchange={(event: Event) => onClientChange(data, form, event)}
+          />
+        </Field>
+
+        <Field label="Property" error={errorOf(form, "property")}>
+          <NativeSelect
+            name="propertyId"
+            value={form.propertyId}
+            options={propertyChoices(data, form)}
+            disabled={form.clientId === ""}
+            block
+          />
+        </Field>
+
+        <Field label="Service" error={errorOf(form, "service")}>
+          <NativeSelect name="serviceId" value={form.serviceId} options={serviceChoices(data)} block />
+        </Field>
+
+        <Field
+          e:if={data.canBill}
+          label="Price"
+          description="Leave empty to use the service's price."
+          error={errorOf(form, "price")}
+        >
+          <Input name="price" value={form.price} placeholder={servicePrice(data, form)} inputmode="decimal" />
+        </Field>
+
+        <Field label="Instructions" description="What the crew should know." reserveError={false}>
+          <Textarea name="instructions" value={form.instructions} rows={3} maxlength={4000} />
+        </Field>
+
+        <p class="work-jobs-jobs-error" role="alert">{errorOf(form, "")}</p>
+
+        <DialogFooter>
+          <DialogClose><Button>Cancel</Button></DialogClose>
+          <Button type="submit" variant="primary" loading={form.saving}>Add job</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  </div>
+</Jobs>

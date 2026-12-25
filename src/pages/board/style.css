@@ -1,0 +1,197 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-board-page {
+    min-width: 0;
+  }
+
+  /* The line between the header and the board. At its start it says why a
+     move was refused, and at its end how many jobs the board holds. It
+     keeps its height while it says nothing, so a message never moves the
+     board, and it takes the place of the gap over the board. */
+  .work-jobs-board-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: var(--control-height-sm);
+    margin-block: calc(var(--space-3) * -1);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-board-notice {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    color: var(--danger-ink);
+  }
+
+  .work-jobs-board-summary {
+    flex: none;
+    margin: 0;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+
+  /* A column is no taller than the window leaves under the app's header
+     and the page's header, so a long column scrolls inside itself, the
+     column names stay in view and the page itself does not scroll. */
+  .work-jobs-board-page .work-jobs-board {
+    --kanban-column-width: 15rem;
+    --kanban-column-max-height: max(22rem, calc(100dvh - 19rem));
+    --kanban-card-gap: var(--space-1-5);
+    --kanban-pad: var(--space-3);
+  }
+
+  /* The week has eight columns, so each is narrower. */
+  .work-jobs-board-page .work-jobs-board.is-week {
+    --kanban-column-width: 12.5rem;
+  }
+
+  /* The columns stand on the page's own white, with one hairline between
+     two columns and no box and no fill of their own. */
+  .work-jobs-board .work-jobs-board-lanes {
+    gap: 0;
+  }
+
+  /* A board with more columns than fit scrolls sideways inside itself.
+     The edge more columns are past fades out, so a person sees that it
+     scrolls. The template marks which edges those are. */
+  .work-jobs-board .work-jobs-board-lanes[data-more-end] {
+    mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-10)), transparent);
+  }
+
+  .work-jobs-board .work-jobs-board-lanes[data-more-start] {
+    mask-image: linear-gradient(to left, var(--ink) calc(100% - var(--space-10)), transparent);
+  }
+
+  .work-jobs-board .work-jobs-board-lanes[data-more-start][data-more-end] {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      var(--ink) var(--space-10),
+      var(--ink) calc(100% - var(--space-10)),
+      transparent
+    );
+  }
+
+  .work-jobs-board .work-jobs-board-lane {
+    border: 0;
+    border-inline-start: var(--surface-border-width) solid var(--surface-border);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .work-jobs-board .work-jobs-board-lane:first-of-type {
+    border-inline-start: 0;
+  }
+
+  /* The jobs with no day wait in a column with a soft fill, apart from the
+     columns of the day. */
+  .work-jobs-board .work-jobs-board-lane.is-queue {
+    background: var(--bg-soft);
+  }
+
+  /* The list of a column's cards. What runs under its foot fades out, so a
+     card is never cut with a hard edge and a person sees that the column
+     scrolls. The list ends with padding as tall as the fade, so the last
+     card scrolls clear of it. */
+  .work-jobs-board-lane .kanban-column-content {
+    padding-block-end: var(--space-8);
+    mask-image: linear-gradient(to bottom, var(--ink) calc(100% - var(--space-8)), transparent);
+  }
+
+  /* The row of column buttons a narrow board shows scrolls sideways. What
+     runs past its end fades out, and the row ends with padding as wide as
+     the fade, so the last button scrolls clear of it. */
+  .work-jobs-board .kanban-nav-list {
+    padding-inline-end: var(--space-8);
+    mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-8)), transparent);
+  }
+
+  .work-jobs-board-nav-count {
+    color: var(--ink-dim);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .work-jobs-board-empty {
+    margin: 0;
+    padding: var(--space-2) var(--space-1);
+    color: var(--ink-dim);
+    font-size: var(--text-sm);
+  }
+
+  /* A card: its border is the page's hairline, and it has no shadow. */
+  .work-jobs-board .work-jobs-board-card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    box-shadow: none;
+    transition:
+      background-color 1.4s ease-out,
+      border-color 1.4s ease-out;
+  }
+
+  /* A job that has started stays where it is, and its card is drawn as
+     any other: only the grab is taken away. */
+  .work-jobs-board .work-jobs-board-card[data-disabled] {
+    opacity: 1;
+  }
+
+  .work-jobs-board-menu {
+    display: flex;
+    flex: none;
+  }
+
+  /* The menu button has no box until the pointer is over it or it has the
+     focus, and it stands on the first line without making the line taller.
+     With a mouse it is drawn while the pointer is over its card, while the
+     card holds the focus and while its menu is open. On a touch screen it
+     is always drawn. */
+  .work-jobs-board-card .work-jobs-board-menu-button {
+    margin-block: calc(var(--space-1) * -1);
+    margin-inline-end: calc(var(--space-1) * -1);
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-soft);
+  }
+
+  .work-jobs-board-card .work-jobs-board-menu-button:hover,
+  .work-jobs-board-card .work-jobs-board-menu-button:focus-visible,
+  .work-jobs-board-card .work-jobs-board-menu-button[data-state="open"] {
+    background: var(--bg-muted);
+    color: var(--ink);
+  }
+
+  @media (hover: hover) {
+    .work-jobs-board-card .work-jobs-board-menu-button {
+      opacity: 0;
+    }
+
+    .work-jobs-board-card:hover .work-jobs-board-menu-button,
+    .work-jobs-board-card:focus-within .work-jobs-board-menu-button,
+    .work-jobs-board-card .work-jobs-board-menu-button[data-state="open"] {
+      opacity: 1;
+    }
+  }
+
+  /* A card another person just moved, started or finished is tinted, and
+     the tint fades. */
+  .work-jobs-board .work-jobs-board-card[data-arrived] {
+    border-color: var(--ink-dim);
+    background-color: var(--bg-muted);
+    transition: none;
+  }
+
+  /* With reduced motion the tint does not fade: it is there, then gone. */
+  @media (prefers-reduced-motion: reduce) {
+    .work-jobs-board .work-jobs-board-card {
+      transition: none;
+    }
+  }
+}

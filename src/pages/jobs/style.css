@@ -1,0 +1,48 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-jobs {
+    min-width: 0;
+  }
+
+  /* The Not invoiced box and its words, at the height of the row's controls. */
+  .work-jobs-jobs-check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-height);
+    white-space: nowrap;
+  }
+
+  .work-jobs-jobs-number {
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+
+  /* A cell with two lines: the day over its window, the customer over the
+     property. The second line is quiet. */
+  .work-jobs-jobs-first,
+  .work-jobs-jobs-second {
+    display: block;
+  }
+
+  .work-jobs-jobs-second {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-jobs-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  /* The line a refused job is explained on. It keeps its height while it
+     says nothing, so the buttons under it do not move. */
+  .work-jobs-jobs-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+}

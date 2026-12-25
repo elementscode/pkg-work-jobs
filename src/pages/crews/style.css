@@ -1,0 +1,55 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The page is one column in the middle of the page, as wide as the form
+     under the list: a section's heading, the space after it and its
+     fields. */
+  .work-jobs-crews {
+    width: 100%;
+    max-width: calc(16rem + var(--space-8) + var(--container-lg));
+    min-width: 0;
+    margin-inline: auto;
+  }
+
+  .work-jobs-crews-quiet {
+    margin: 0;
+    color: var(--ink-soft);
+  }
+
+  /* The form stops under the app's top bar when Edit brings it into view. */
+  .work-jobs-crews-form {
+    margin-block-start: var(--space-4);
+    scroll-margin-top: var(--space-16);
+  }
+
+  /* The people a crew can have, one box on a line. */
+  .work-jobs-crews-members {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .work-jobs-crews-member {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-weight: var(--weight-body);
+  }
+
+  /* The error keeps its line while it is empty, so nothing under it moves. */
+  .work-jobs-crews-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* Wide enough for "Save crew" and "Add crew", so the button keeps its size. */
+  .work-jobs-crews-save {
+    min-width: 7rem;
+  }
+}

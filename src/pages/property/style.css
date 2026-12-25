@@ -1,0 +1,65 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* One column a property reads well in, in the middle of the page. */
+  .work-jobs-property {
+    width: 100%;
+    max-width: 56rem;
+    min-width: 0;
+    margin-inline: auto;
+  }
+
+  /* The line a refused pause, resume or restore is explained on. It keeps
+     its height while it says nothing, and takes the place of the gap under
+     the header. */
+  .work-jobs-property-notice {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin-block: calc(var(--space-3) * -1);
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* A section's heading, with its button or its note at the line's end. */
+  .work-jobs-property-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--control-height-sm);
+  }
+
+  .work-jobs-property-heading {
+    margin: 0;
+    font-size: var(--text-h4);
+  }
+
+  .work-jobs-property-quiet {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  /* The price of a plan's visit, before the row's buttons. Its digits are
+     one width, so the prices of every row end at one edge. */
+  .work-jobs-property-price {
+    min-width: 4.5rem;
+    font-variant-numeric: tabular-nums lining-nums;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .work-jobs-property-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  /* The line a refused plan is explained on. It keeps its height while it
+     says nothing, so the buttons under it do not move. */
+  .work-jobs-property-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+}

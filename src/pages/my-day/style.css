@@ -1,0 +1,98 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* One column a phone fills, and no wider than a card reads well in on a
+     wider screen. */
+  .work-jobs-my-day {
+    width: 100%;
+    max-width: 34rem;
+    min-width: 0;
+    margin-inline: auto;
+  }
+
+  .work-jobs-my-day-empty {
+    margin: 0;
+    color: var(--ink-soft);
+  }
+
+  /* The line over the list. At its start it says why a Start was refused,
+     and at its end how many jobs are done. It keeps its height while it
+     says nothing, so a message never moves a card. */
+  .work-jobs-my-day-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: var(--control-height-sm);
+    margin-block: calc(var(--space-2) * -1);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-my-day-notice {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    color: var(--danger-ink);
+  }
+
+  .work-jobs-my-day-progress {
+    flex: none;
+    margin: 0;
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+
+  .work-jobs-my-day-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .work-jobs-my-day-job {
+    min-width: 0;
+    padding: var(--space-4);
+  }
+
+  /* The job's button at the start, as wide as the card leaves, and Add
+     note at the end. A finished job says when in the button's place and at
+     its height, so a card is as tall done as it was before. */
+  .work-jobs-my-day-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--control-height);
+  }
+
+  .work-jobs-my-day-actions .work-jobs-my-day-main {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .work-jobs-my-day-finished {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-my-day-notes {
+    flex: none;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+
+  .work-jobs-my-day-actions .work-jobs-my-day-note {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .work-jobs-my-day-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+}

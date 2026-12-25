@@ -1,0 +1,47 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* The page is one column in the middle of the page, as wide as the form
+     under the list: a section's heading, the space after it and its
+     fields. */
+  .work-jobs-services {
+    width: 100%;
+    max-width: calc(16rem + var(--space-8) + var(--container-lg));
+    min-width: 0;
+    margin-inline: auto;
+  }
+
+  .work-jobs-services-quiet {
+    margin: 0;
+    color: var(--ink-soft);
+  }
+
+  /* The price of a service, before the row's buttons. Its digits are one
+     width, so the prices of every row end at one edge. */
+  .work-jobs-services-price {
+    min-width: 5rem;
+    font-variant-numeric: tabular-nums lining-nums;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  /* The form stops under the app's top bar when Edit brings it into view. */
+  .work-jobs-services-form {
+    margin-block-start: var(--space-4);
+    scroll-margin-top: var(--space-16);
+  }
+
+  /* The error keeps its line while it is empty, so nothing under it moves. */
+  .work-jobs-services-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* Wide enough for "Save service" and "Add service", so the button keeps
+     its size. */
+  .work-jobs-services-save {
+    min-width: 8rem;
+  }
+}

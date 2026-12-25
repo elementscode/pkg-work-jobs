@@ -1,0 +1,24 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-plans {
+    min-width: 0;
+  }
+
+  /* A cell with two lines: the property over its street, how often over
+     the time window. The second line is quiet. */
+  .work-jobs-plans-first,
+  .work-jobs-plans-second {
+    display: block;
+  }
+
+  .work-jobs-plans-second {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-plans-number {
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+}

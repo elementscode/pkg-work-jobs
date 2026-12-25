@@ -1,0 +1,620 @@
+import "./style.css";
+import type { BoardData, BoardLinks, BoardView } from "./index";
+import { flush } from "@elements/app";
+import { Button, ButtonLink } from "@elements/ui/button";
+import { DropdownMenu, DropdownMenuItem, DropdownMenuItemLink, DropdownMenuLabel } from "@elements/ui/dropdown-menu";
+import { Icon } from "@elements/ui/icon";
+import {
+  Kanban,
+  KanbanBoard,
+  KanbanColumn,
+  KanbanItem,
+  KanbanItemMove,
+  KanbanMoveEvent,
+  KanbanNav,
+  KanbanNavItem,
+  KanbanValue,
+} from "@elements/ui/kanban";
+import { PageHeader } from "@elements/ui/page-header";
+import { Tabs, TabsList, TabsTriggerLink } from "@elements/ui/tabs";
+import {
+  CrewStatus,
+  JobStatus,
+  LiveJob,
+  addDays,
+  clientName,
+  crewName,
+  formatDate,
+  formatDay,
+  formatLongDay,
+  jobName,
+  listQuery,
+  rankBetween,
+} from "../../models";
+import { JobCard } from "../../templates/job-card";
+
+/* The column of the jobs with no day, and in the day view the column of
+   the day's jobs with no crew. Every other column is named by a crew's id
+   or, in the week view, by a day. */
+const QUEUE = "queue";
+
+const NONE = "none";
+
+/* What the board keeps for itself. */
+interface BoardUi {
+  /* The columns as they were when a card was picked up. While a card is
+     dragged the board draws these, so nothing another person does moves a
+     card or a column under the pointer. The changes show at the drop. */
+  frozen: KanbanValue | null;
+
+  /* The card a drop put somewhere, until the board has written it. */
+  dropped: { id: string; column: string; byButton: boolean } | null;
+
+  /* A number that goes up when the board has to be drawn again for a
+     reason no job's own change gives. */
+  tick: number;
+
+  /* Why the last move was refused, in the server's words. */
+  notice: string;
+}
+
+/* One column of the board. */
+interface Column {
+  id: string;
+  title: string;
+  empty: string;
+  cards: LiveJob[];
+}
+
+/* A job this page moved between the jobs with no day and the jobs of a
+   day. Elements takes the row out of the view it left and puts it in the
+   view it joined, in either order. The board draws this copy until the
+   view the job joined holds it, so the card never blinks. */
+interface Placed {
+  row: LiveJob;
+  intoQueue: boolean;
+}
+
+/* How long the board draws such a copy at most, in milliseconds. */
+const PLACED_MS = 4000;
+
+/* What follows is the browser's own record of the board. The server draws
+   the page once and keeps none of it. */
+
+const placed = new Map<string, Placed>();
+
+/* The column, the place and the status each card was last drawn with, by
+   job id. A card that changes without this page having moved it was
+   changed by someone else, and gets a brief highlight. */
+const places = new Map<string, string>();
+
+/* Cards to highlight once a drag ends. */
+let waiting: string[] = [];
+
+let holding = false;
+
+let known = false;
+
+/* The column a job is drawn in. */
+function columnOf(data: BoardData, job: LiveJob): string {
+  if (job.scheduledOn === null) {
+    return QUEUE;
+  }
+
+  if (data.view === "week") {
+    return job.scheduledOn;
+  }
+
+  return job.crewId ?? NONE;
+}
+
+function placeOf(data: BoardData, job: LiveJob): string {
+  return `${columnOf(data, job)}:${job.boardRank}:${job.status}`;
+}
+
+/* Marks a card for a moment, so a person sees that it just changed. */
+function highlight(id: string): void {
+  requestAnimationFrame(() => {
+    const card = document.querySelector<HTMLElement>(`[data-work-jobs-card="${id}"]`);
+
+    if (!card) {
+      return;
+    }
+
+    // The tint is set at once and fades when the mark is taken off. With
+    // reduced motion nothing fades, so the tint stays a little longer.
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    card.setAttribute("data-arrived", "");
+    setTimeout(() => card.removeAttribute("data-arrived"), still ? 1600 : 400);
+  });
+}
+
+/* Says on the row of columns whether more columns are past its start or
+   its end, so the stylesheet fades that edge and a person sees that the
+   board scrolls sideways. */
+function markEdges(lanes: HTMLElement): void {
+  const more = lanes.scrollWidth - lanes.clientWidth;
+
+  lanes.toggleAttribute("data-more-start", lanes.scrollLeft > 1);
+  lanes.toggleAttribute("data-more-end", more - lanes.scrollLeft > 1);
+}
+
+/* Remembers where every job is when the page starts, so only a later
+   change counts as a move, and watches the row of columns for its edges. */
+function start(data: BoardData): void {
+  for (const job of [...data.jobs, ...data.queue]) {
+    places.set(job.id, placeOf(data, job));
+  }
+
+  known = true;
+
+  const lanes = document.querySelector<HTMLElement>(".work-jobs-board-lanes");
+
+  if (lanes) {
+    markEdges(lanes);
+    lanes.addEventListener("scroll", () => markEdges(lanes), { passive: true });
+    new ResizeObserver(() => markEdges(lanes)).observe(lanes);
+  }
+}
+
+/* The place of a card, as an attribute of the card. The browser reads it
+   again each time the job's column, place or status changes, which is how
+   a change by another person is noticed: the card is highlighted. */
+function place(data: BoardData, job: LiveJob): string {
+  const now = placeOf(data, job);
+
+  if (typeof document === "undefined" || !known) {
+    return now;
+  }
+
+  const before = places.get(job.id);
+
+  places.set(job.id, now);
+
+  if (before !== now) {
+    if (holding) {
+      waiting.push(job.id);
+    } else {
+      highlight(job.id);
+    }
+  }
+
+  return now;
+}
+
+function byRank(a: LiveJob, b: LiveJob): number {
+  return a.boardRank - b.boardRank || (a.id < b.id ? -1 : 1);
+}
+
+/* The crews with a column in the day view: each crew that is given jobs,
+   and an archived crew while a job of the day is still its own. */
+function crewColumns(data: BoardData): { id: string; name: string }[] {
+  const working = new Set<string>();
+
+  for (const job of data.jobs) {
+    if (job.crewId !== null) {
+      working.add(job.crewId);
+    }
+  }
+
+  return data.crews.filter((crew) => crew.status === CrewStatus.Active || working.has(crew.id));
+}
+
+/* The columns of the board with no cards yet: the jobs with no day first,
+   then the day's unassigned jobs and its crews, or the days of the week. */
+function emptyColumns(data: BoardData): Column[] {
+  const queue: Column = { id: QUEUE, title: "Not scheduled", empty: "Every job has a day.", cards: [] };
+
+  if (data.view === "week") {
+    return [queue].concat(data.days.map((day) => {
+      return { id: day, title: formatDay(day), empty: "No jobs.", cards: [] };
+    }));
+  }
+
+  const none: Column = { id: NONE, title: "Unassigned", empty: "Every job has a crew.", cards: [] };
+
+  return [queue, none].concat(crewColumns(data).map((crew) => {
+    return { id: crew.id, title: crew.name, empty: "No jobs.", cards: [] };
+  }));
+}
+
+/* The cards of each column, in order, by column id: the jobs of both live
+   views, each once, and the jobs this page just moved from one to the
+   other. */
+function boardValue(data: BoardData, ui: BoardUi): KanbanValue {
+  if (ui.frozen !== null) {
+    return ui.frozen;
+  }
+
+  // Read so the board is drawn again when a moved job is let go.
+  const drawn = ui.tick;
+  const browser = typeof document !== "undefined";
+  const value: KanbanValue = {};
+  const seen = new Set<string>();
+
+  for (const column of emptyColumns(data)) {
+    value[column.id] = [];
+  }
+
+  for (const job of data.jobs) {
+    seen.add(job.id);
+    value[columnOf(data, job)]?.push(job);
+
+    if (browser && placed.get(job.id)?.intoQueue === false) {
+      placed.delete(job.id);
+    }
+  }
+
+  for (const job of data.queue) {
+    if (browser && placed.get(job.id)?.intoQueue === true) {
+      placed.delete(job.id);
+    }
+
+    if (!seen.has(job.id)) {
+      seen.add(job.id);
+      value[columnOf(data, job)]?.push(job);
+    }
+  }
+
+  if (browser && drawn >= 0) {
+    for (const [id, kept] of placed) {
+      if (!seen.has(id)) {
+        value[columnOf(data, kept.row)]?.push(kept.row);
+      }
+    }
+  }
+
+  for (const cards of Object.values(value)) {
+    cards.sort(byRank);
+  }
+
+  return value;
+}
+
+function columns(data: BoardData, ui: BoardUi): Column[] {
+  const value = boardValue(data, ui);
+
+  return emptyColumns(data).map((column) => ({ ...column, cards: value[column.id] ?? [] }));
+}
+
+/* The query of the board on a day, as a link relative to the board. Today
+   and the day view are left out. */
+export function boardQuery(view: BoardView, day: string, today: string): string {
+  return listQuery({ view: view === "week" ? "week" : "", day: day === today ? "" : day });
+}
+
+/* What the header says under the title: the day, or the week's days. */
+function headline(data: BoardData): string {
+  if (data.view === "day") {
+    return formatLongDay(data.day);
+  }
+
+  return `${formatDay(data.days[0])} to ${formatDate(data.days[data.days.length - 1])}`;
+}
+
+/* How far Previous and Next go: a day, or a week. */
+function step(data: BoardData): number {
+  return data.view === "week" ? 7 : 1;
+}
+
+/* What the line over the board says at its end: "31 jobs, 12 done". */
+function summary(data: BoardData): string {
+  const jobs = data.jobs.filter((job) => job.scheduledOn !== null);
+  const done = jobs.filter((job) => job.status === JobStatus.Done).length;
+
+  if (jobs.length === 0) {
+    return "No jobs";
+  }
+
+  return `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}, ${done} done`;
+}
+
+/* The crew a card names in the week view, where a column is a day. */
+function crewOnCard(data: BoardData, job: LiveJob): string {
+  if (data.view !== "week" || job.scheduledOn === null) {
+    return "";
+  }
+
+  return job.crewId === null ? "Unassigned" : crewName(data.crews, job.crewId);
+}
+
+/* The classes of a column: the column of the jobs with no day stands apart,
+   and in the week view today's column is marked. */
+function laneClass(data: BoardData, column: Column): string {
+  if (column.id === QUEUE) {
+    return "work-jobs-board-lane is-queue";
+  }
+
+  return column.id === data.today ? "work-jobs-board-lane is-today" : "work-jobs-board-lane";
+}
+
+/* Whether a card can be moved. A job that has started stays where it is. */
+function isFixed(job: LiveJob): boolean {
+  return job.status === JobStatus.InProgress || job.status === JobStatus.Done;
+}
+
+function message(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/* Holds the board as it is while a card is dragged. */
+function onDragStart(data: BoardData, ui: BoardUi): void {
+  ui.frozen = boardValue(data, ui);
+  ui.notice = "";
+  holding = true;
+}
+
+/* Lets the board follow the jobs again, and highlights the cards other
+   people changed during the drag. */
+function release(ui: BoardUi): void {
+  ui.frozen = null;
+  holding = false;
+
+  for (const id of waiting) {
+    highlight(id);
+  }
+
+  waiting = [];
+}
+
+function onMove(ui: BoardUi, e: KanbanMoveEvent): void {
+  if (e.kind !== "item" || e.to.column === null) {
+    e.preventDefault();
+
+    return;
+  }
+
+  ui.dropped = { id: String(e.id), column: e.to.column, byButton: e.source === "button" };
+}
+
+/* Puts the focus back on a card that one of its own buttons moved, once
+   the card is drawn in its new column, so the next key acts on the same
+   card. The window stays where it is. A card the keyboard moved gets the
+   focus from the board itself. */
+function focusCard(id: string): void {
+  requestAnimationFrame(() => {
+    flush();
+
+    const card = document.querySelector<HTMLElement>(`[data-work-jobs-card="${id}"]`);
+    const grab = card?.querySelector<HTMLElement>("[data-kanban-activator]") ?? card;
+
+    grab?.focus({ preventScroll: true });
+  });
+}
+
+/* The job a card shows, from the view that holds it. */
+function jobOf(data: BoardData, id: string): LiveJob | undefined {
+  return data.jobs.get(id) ?? data.queue.get(id) ?? placed.get(id)?.row;
+}
+
+/* Saves a card where it was dropped. The card is already there: the board
+   moved it. The server then writes the move, and every other open board
+   shows it. A move the server refuses puts the card back and says why. */
+function onDropped(data: BoardData, ui: BoardUi, next: KanbanValue): void {
+  const dropped = ui.dropped;
+
+  ui.dropped = null;
+
+  if (dropped === null) {
+    release(ui);
+
+    return;
+  }
+
+  const cards: LiveJob[] = next[dropped.column] ?? [];
+  const at = cards.findIndex((card) => card.id === dropped.id);
+  const job = jobOf(data, dropped.id);
+
+  if (at < 0 || !job) {
+    release(ui);
+    ui.notice = "That job is no longer on the board, so it was not moved.";
+
+    return;
+  }
+
+  const rank = rankBetween(cards[at - 1]?.boardRank ?? null, cards[at + 1]?.boardRank ?? null);
+
+  moveTo(data, ui, job, dropped.column, rank, dropped.byButton);
+}
+
+/* The day and the crew a column gives a job. The column of the jobs with
+   no day takes both away. A crew's column is the board's day and that
+   crew. A day's column in the week view is that day, and the job keeps its
+   crew. */
+function targetOf(data: BoardData, job: LiveJob, column: string): Pick<LiveJob, "scheduledOn" | "crewId"> {
+  if (column === QUEUE) {
+    return { scheduledOn: null, crewId: null };
+  }
+
+  if (data.view === "week") {
+    return { scheduledOn: column, crewId: job.crewId };
+  }
+
+  return { scheduledOn: data.day, crewId: column === NONE ? null : column };
+}
+
+/* Puts a job in a column at a place, here at once and then on the server.
+   The row is written through the view that holds it, and keeps the
+   boardDay, boardWeek and id that view was opened on: the day is named in
+   scheduledOn. */
+function moveTo(
+  data: BoardData,
+  ui: BoardUi,
+  job: LiveJob,
+  column: string,
+  boardRank: number,
+  keepFocus: boolean = false,
+): void {
+  const moved: LiveJob = { ...job, ...targetOf(data, job, column), boardRank };
+  const view = data.jobs.get(job.id) ? data.jobs : data.queue;
+  const intoQueue = column === QUEUE;
+
+  places.set(job.id, placeOf(data, moved));
+  ui.notice = "";
+
+  // A job that changes between no day and a day leaves the view it is in.
+  if ((view === data.queue) !== intoQueue) {
+    placed.set(job.id, { row: moved, intoQueue });
+
+    setTimeout(() => {
+      if (placed.get(job.id)?.row === moved) {
+        placed.delete(job.id);
+        ui.tick += 1;
+      }
+    }, PLACED_MS);
+  }
+
+  try {
+    view.update(moved, () => {
+      release(ui);
+
+      if (keepFocus) {
+        focusCard(job.id);
+      }
+    });
+  } catch (err) {
+    placed.delete(job.id);
+    places.set(job.id, placeOf(data, job));
+    release(ui);
+    ui.notice = message(err, "The job was not moved. Try again.");
+    ui.tick += 1;
+  }
+}
+
+/* Moves a job to the end of a column, from the card's menu. */
+function moveToColumn(data: BoardData, ui: BoardUi, job: LiveJob, column: Column): void {
+  const last = column.cards[column.cards.length - 1];
+
+  moveTo(data, ui, job, column.id, rankBetween(last?.boardRank ?? null, null), true);
+}
+
+/**
+ * The content of the board: a column of the jobs with no day, then in the
+ * day view a column of the day's unassigned jobs and one for each crew, or
+ * in the week view one column for each day. A card is dragged to another
+ * column or another place, moved with the keyboard, or moved from its
+ * menu. A person without the Schedule action sees the board and moves
+ * nothing. The board is live: what another person does to a job, and a
+ * crew's Start and Finish, show here at once. data is what the page's load
+ * function returns. links is where the app routes the page of a job.
+ */
+<Board (
+  data: BoardData,
+  links: BoardLinks,
+  private ui: BoardUi = {
+    frozen: null,
+    dropped: null,
+    tick: 0,
+    notice: "",
+  },
+)>
+  <div class="work-jobs-board-page stack is-md" oninsert={() => start(data)}>
+    <PageHeader title={data.title} description={headline(data)}>
+      <ButtonLink
+        slot="actions"
+        href={boardQuery(data.view, addDays(data.day, -step(data)), data.today)}
+      >
+        Previous
+      </ButtonLink>
+      <ButtonLink slot="actions" href={boardQuery(data.view, data.today, data.today)}>Today</ButtonLink>
+      <ButtonLink
+        slot="actions"
+        href={boardQuery(data.view, addDays(data.day, step(data)), data.today)}
+      >
+        Next
+      </ButtonLink>
+
+      <Tabs value={data.view}>
+        <TabsList label="View">
+          <TabsTriggerLink value="day" href={boardQuery("day", data.day, data.today)}>Day</TabsTriggerLink>
+          <TabsTriggerLink value="week" href={boardQuery("week", data.day, data.today)}>Week</TabsTriggerLink>
+        </TabsList>
+      </Tabs>
+    </PageHeader>
+
+    <div class="work-jobs-board-line">
+      <p class="work-jobs-board-notice" role="alert">{ui.notice}</p>
+      <p class="work-jobs-board-summary">{summary(data)}</p>
+    </div>
+
+    <Kanban
+      class={`work-jobs-board is-${data.view}`}
+      value={boardValue(data, ui)}
+      label="Jobs"
+      disabled={!data.canSchedule}
+      onDragStart={() => onDragStart(data, ui)}
+      onMove={(e: KanbanMoveEvent) => onMove(ui, e)}
+      onValueChange={(next: KanbanValue) => onDropped(data, ui, next)}
+      onDragEnd={() => release(ui)}
+      onDragCancel={() => release(ui)}
+    >
+      <KanbanNav label="Columns">
+        <KanbanNavItem
+          e:for={column of columns(data, ui)}
+          e:key={(column: Column) => column.id}
+          value={column.id}
+        >
+          {column.title} <span class="work-jobs-board-nav-count">{column.cards.length}</span>
+        </KanbanNavItem>
+      </KanbanNav>
+
+      <KanbanBoard fill class="work-jobs-board-lanes">
+        <KanbanColumn
+          e:for={column of columns(data, ui)}
+          e:key={(column: Column) => column.id}
+          value={column.id}
+          title={column.title}
+          count={column.cards.length}
+          class={laneClass(data, column)}
+        >
+          <KanbanItem
+            e:for={job of column.cards}
+            e:key={(job: LiveJob) => job.id}
+            value={job.id}
+            label={`${jobName(job.number)}, ${job.addressLine1}`}
+            asHandle
+            disabled={isFixed(job)}
+            class="work-jobs-board-card"
+            data-work-jobs-card={job.id}
+            data-work-jobs-place={place(data, job)}
+          >
+            <JobCard
+              job={job}
+              href={links.job(job.id)}
+              client={clientName(data.clients, job.clientId)}
+              crew={crewOnCard(data, job)}
+            >
+              <span slot="menu" class="work-jobs-board-menu">
+                <DropdownMenu>
+                  <Button
+                    slot="trigger"
+                    variant="ghost"
+                    size="xs"
+                    icon
+                    label={`Actions for ${jobName(job.number)}`}
+                    class="work-jobs-board-menu-button"
+                  >
+                    <Icon name="more-horizontal" />
+                  </Button>
+                  <DropdownMenuItemLink href={links.job(job.id)}>Open job</DropdownMenuItemLink>
+                  <DropdownMenuLabel e:if={data.canSchedule && !isFixed(job)}>Move to</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    e:for={target of (data.canSchedule && !isFixed(job) ? columns(data, ui) : [])}
+                    disabled={target.id === column.id}
+                    onSelect={() => moveToColumn(data, ui, job, target)}
+                  >
+                    {target.title}
+                  </DropdownMenuItem>
+                </DropdownMenu>
+              </span>
+            </JobCard>
+            <KanbanItemMove />
+          </KanbanItem>
+
+          <p e:if={column.cards.length === 0} class="work-jobs-board-empty">{column.empty}</p>
+        </KanbanColumn>
+      </KanbanBoard>
+    </Kanban>
+  </div>
+</Board>

@@ -1,0 +1,493 @@
+import "./style.css";
+import type { JobData, JobLinks, JobNoteRow } from "./index";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Card, CardContent } from "@elements/ui/card";
+import { DetailItem, DetailList } from "@elements/ui/detail-list";
+import { Field } from "@elements/ui/field";
+import { FormFooter, FormRow, FormSection } from "@elements/ui/form-section";
+import { Input } from "@elements/ui/input";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { Textarea } from "@elements/ui/textarea";
+import { addJobNote, cancelJob, finishJob, scheduleJob, startJob } from "../../jobs";
+import {
+  CrewStatus,
+  JobSource,
+  JobStatus,
+  crewName,
+  formatCents,
+  formatDate,
+  formatDay,
+  formatDuration,
+  formatTime,
+  formatWindow,
+  jobName,
+  jobStatusName,
+  jobStatusVariant,
+  minuteOf,
+  planRhythm,
+  planStatusName,
+  timeText,
+} from "../../models";
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/* The job as the page draws it now: the live row's fields while the live
+   view holds the job, and the fields as they were read otherwise. */
+interface Shown {
+  status: JobStatus;
+  scheduledOn: string | null;
+  startMinute: number | null;
+  endMinute: number | null;
+  crewId: string | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  invoiced: boolean;
+  accessNote: string | null;
+}
+
+/* The schedule as the form holds it. */
+interface ScheduleForm {
+  day: string;
+  from: string;
+  to: string;
+  crewId: string;
+}
+
+/* What the page keeps for itself. */
+interface JobUi {
+  schedule: ScheduleForm;
+  said: string;
+  failed: boolean;
+  saving: boolean;
+
+  /* The button being worked: "start", "finish" or "". */
+  working: string;
+
+  /* Why Start, Finish or Cancel was refused. */
+  notice: string;
+  canceling: boolean;
+  cancelOpen: boolean;
+  cancelError: string;
+  note: string;
+  noteError: string;
+  noting: boolean;
+  notes: JobNoteRow[];
+}
+
+/* The job as it is now. A job the live view does not hold was canceled:
+   no view holds a canceled job. */
+function shown(data: JobData): Shown {
+  for (const row of data.live) {
+    return {
+      status: row.status,
+      scheduledOn: row.scheduledOn,
+      startMinute: row.startMinute,
+      endMinute: row.endMinute,
+      crewId: row.crewId,
+      startedAt: row.startedAt,
+      finishedAt: row.finishedAt,
+      invoiced: row.invoiced,
+      accessNote: row.accessNote,
+    };
+  }
+
+  return {
+    status: JobStatus.Canceled,
+    scheduledOn: data.job.scheduledOn,
+    startMinute: data.job.startMinute,
+    endMinute: data.job.endMinute,
+    crewId: data.job.crewId,
+    startedAt: data.job.startedAt,
+    finishedAt: data.job.finishedAt,
+    invoiced: data.job.invoiceLineId !== null,
+    accessNote: null,
+  };
+}
+
+function scheduleOf(data: JobData): ScheduleForm {
+  return {
+    day: data.job.scheduledOn ?? "",
+    from: timeText(data.job.startMinute),
+    to: timeText(data.job.endMinute),
+    crewId: data.job.crewId ?? "",
+  };
+}
+
+/* The crews a job can be given: the ones in use, and the job's own. */
+function crewChoices(data: JobData): Choice[] {
+  const offered = data.crews.filter((crew) => {
+    return crew.status === CrewStatus.Active || crew.id === data.job.crewId;
+  });
+
+  return [{ value: "", label: "Unassigned" }].concat(
+    offered.map((crew) => ({ value: crew.id, label: crew.name })),
+  );
+}
+
+/* Whether the job can still be given a day, a window and a crew. */
+function canMove(data: JobData): boolean {
+  const status = shown(data).status;
+
+  return data.canSchedule && (status === JobStatus.Unscheduled || status === JobStatus.Scheduled);
+}
+
+function canCancel(data: JobData): boolean {
+  const status = shown(data).status;
+
+  return data.canManage && status !== JobStatus.Done && status !== JobStatus.Canceled;
+}
+
+function dayText(data: JobData): string {
+  const day = shown(data).scheduledOn;
+
+  return day === null ? "No day yet" : formatDay(day);
+}
+
+/* The board on the job's day, or "" for a job with no day and an app with
+   no board. */
+function dayHref(data: JobData, links: JobLinks): string {
+  const day = shown(data).scheduledOn;
+
+  return day === null || links.board === null ? "" : links.board(day);
+}
+
+/* The job's invoice, or "" when the app named none. */
+function invoiceHref(data: JobData, links: JobLinks): string {
+  return data.invoiceId === null || links.invoice === null ? "" : links.invoice(data.invoiceId);
+}
+
+/* The plan the job is a visit of: "Every week on Monday (Active)". */
+function planText(data: JobData): string {
+  return data.plan === null ? "" : `${planRhythm(data.plan)} (${planStatusName(data.plan.status)})`;
+}
+
+function sourceName(source: JobSource): string {
+  if (source === JobSource.Plan) {
+    return "A recurring plan";
+  }
+
+  return source === JobSource.Request ? "A customer's request" : "The office";
+}
+
+/* When the job was started and finished, for the line under its status. */
+function timesText(job: Shown): string {
+  if (job.finishedAt !== null && job.startedAt !== null) {
+    return `Started ${formatTime(job.startedAt)}, finished ${formatTime(job.finishedAt)}`;
+  }
+
+  return job.startedAt === null ? "" : `Started ${formatTime(job.startedAt)}`;
+}
+
+function message(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/* Saves the day, the window and the crew. The job's facts follow through
+   the live job. */
+function onSchedule(data: JobData, ui: JobUi): void {
+  const form = ui.schedule;
+  const startMinute = form.from === "" ? null : minuteOf(form.from);
+  const endMinute = form.to === "" ? null : minuteOf(form.to);
+
+  ui.said = "";
+  ui.failed = false;
+
+  if ((form.from === "") !== (form.to === "")) {
+    ui.said = "Set both times of the window, or neither.";
+    ui.failed = true;
+
+    return;
+  }
+
+  ui.saving = true;
+
+  try {
+    scheduleJob(data.job.id, {
+      scheduledOn: form.day === "" ? null : form.day,
+      startMinute,
+      endMinute,
+      crewId: form.crewId === "" ? null : form.crewId,
+    });
+
+    ui.said = "Saved.";
+  } catch (err) {
+    ui.said = message(err, "The schedule was not saved. Try again.");
+    ui.failed = true;
+  }
+
+  ui.saving = false;
+}
+
+/* Starts or finishes the job. Its new status follows through the live job. */
+function onWork(data: JobData, ui: JobUi, kind: "start" | "finish"): void {
+  ui.working = kind;
+  ui.notice = "";
+
+  try {
+    if (kind === "start") {
+      startJob(data.job.id);
+    } else {
+      finishJob(data.job.id);
+    }
+  } catch (err) {
+    ui.notice = message(err, "That was not saved. Try again.");
+  }
+
+  ui.working = "";
+}
+
+/* Cancels the job. The dialog stays open until the server answers, and
+   shows a refusal. */
+function onCancel(data: JobData, ui: JobUi, e: MouseEvent): void {
+  e.preventDefault();
+
+  ui.canceling = true;
+  ui.cancelError = "";
+
+  try {
+    cancelJob(data.job.id);
+    ui.cancelOpen = false;
+  } catch (err) {
+    ui.cancelError = message(err, "The job was not canceled. Try again.");
+  }
+
+  ui.canceling = false;
+}
+
+/* Adds the typed note under the job's notes. */
+function onNote(data: JobData, ui: JobUi): void {
+  ui.noteError = "";
+
+  if (ui.note.trim() === "") {
+    ui.noteError = "A note needs text.";
+
+    return;
+  }
+
+  ui.noting = true;
+
+  try {
+    const note = addJobNote(data.job.id, ui.note);
+
+    ui.notes = ui.notes.concat([{ ...note, author: "You" }]);
+    ui.note = "";
+  } catch (err) {
+    ui.noteError = message(err, "The note was not added. Try again.");
+  }
+
+  ui.noting = false;
+}
+
+/* Who wrote a note and when: "Ada Park, Dec 21, 2:15 pm". */
+function noteLine(note: JobNoteRow): string {
+  const at = new Date(note.createdAt);
+  const when = `${formatDate(at.toISOString().slice(0, 10))}, ${formatTime(at)}`;
+
+  return note.author === "" ? when : `${note.author}, ${when}`;
+}
+
+/**
+ * The content of the page of one job: its facts, the buttons the person
+ * may use (Start, Finish, Cancel job), a form for its day, window and
+ * crew, its notes with a form that adds one, its plan and its invoice. The
+ * status, the day, the window and the crew are live: what a crew or the
+ * office does shows here at once. The price is drawn for a person with the
+ * Bill action. data is what the page's load function returns. links is
+ * where the app routes the jobs page, the page of a property, of a
+ * customer and of an invoice, and the board.
+ */
+<Job (
+  data: JobData,
+  links: JobLinks,
+  private ui: JobUi = {
+    schedule: scheduleOf(data),
+    said: "",
+    failed: false,
+    saving: false,
+    working: "",
+    notice: "",
+    canceling: false,
+    cancelOpen: false,
+    cancelError: "",
+    note: "",
+    noteError: "",
+    noting: false,
+    notes: data.notes,
+  },
+)>
+  <div class="work-jobs-job stack is-lg">
+    <PageHeader title={data.title} backHref={links.jobs} backText="Jobs">
+      <Badge slot="badge" variant={jobStatusVariant(shown(data).status)}>
+        {jobStatusName(shown(data).status)}
+      </Badge>
+
+      <p slot="description">
+        <a e:if={links.client !== null && data.clientName !== ""} href={links.client(data.job.clientId)}>
+          {data.clientName}
+        </a>
+        <span e:if={links.client === null && data.clientName !== ""}>{data.clientName}</span>
+        <span e:if={data.clientName !== ""}> · </span>
+        <a href={links.property(data.job.propertyId)}>{data.job.propertyName}, {data.job.addressLine1}</a>
+      </p>
+
+      <Button
+        e:if={data.canWork && shown(data).status === JobStatus.Scheduled}
+        slot="actions"
+        variant="primary"
+        loading={ui.working === "start"}
+        onclick={() => onWork(data, ui, "start")}
+      >
+        Start
+      </Button>
+      <Button
+        e:if={data.canWork && shown(data).status === JobStatus.InProgress}
+        slot="actions"
+        variant="primary"
+        loading={ui.working === "finish"}
+        onclick={() => onWork(data, ui, "finish")}
+      >
+        Finish
+      </Button>
+      <Button e:if={canCancel(data)} slot="actions" onclick={() => ui.cancelOpen = true}>Cancel job</Button>
+    </PageHeader>
+
+    <p class="work-jobs-job-notice" role="alert">{ui.notice}</p>
+
+    <div class="work-jobs-job-panels">
+      <div class="stack is-lg">
+        <Card>
+          <CardContent>
+            <DetailList columns={2}>
+              <DetailItem label="Service" value={data.job.serviceName} />
+              <DetailItem label="Duration" value={formatDuration(data.job.durationMinutes)} />
+              <DetailItem label="Day" value={dayText(data)} href={dayHref(data, links)} />
+              <DetailItem label="Window" value={formatWindow(shown(data).startMinute, shown(data).endMinute)} />
+              <DetailItem
+                label="Crew"
+                value={shown(data).crewId === null ? "Unassigned" : crewName(data.crews, shown(data).crewId)}
+              />
+              <DetailItem
+                e:if={data.canBill && data.job.priceCents !== null}
+                label="Price"
+                value={formatCents(data.job.priceCents ?? 0, data.currency)}
+                numeric
+              />
+              <DetailItem label="Added by" value={sourceName(data.job.source)} />
+              <DetailItem
+                e:if={data.job.preferredOn !== null}
+                label="Day asked for"
+                value={formatDay(data.job.preferredOn ?? "")}
+              />
+              <DetailItem e:if={timesText(shown(data)) !== ""} label="Work" value={timesText(shown(data))} />
+              <DetailItem e:if={data.plan !== null} label="Plan" value={planText(data)} />
+              <DetailItem
+                e:if={shown(data).invoiced}
+                label="Invoice"
+                value={invoiceHref(data, links) === "" ? "Invoiced" : "Open the invoice"}
+                href={invoiceHref(data, links)}
+              />
+              <DetailItem
+                e:if={data.job.instructions !== null}
+                label="Instructions"
+                value={data.job.instructions}
+                wide
+              />
+              <DetailItem
+                e:if={shown(data).accessNote !== null}
+                label="Access"
+                value={shown(data).accessNote}
+                wide
+              />
+            </DetailList>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent>
+            <h2 class="work-jobs-job-heading">Notes</h2>
+
+            <p e:if={ui.notes.length === 0} class="work-jobs-job-quiet">No notes yet.</p>
+
+            <ul class="work-jobs-job-notes">
+              <li e:for={note of ui.notes} e:key={(note: JobNoteRow) => note.id}>
+                <p class="work-jobs-job-note">{note.body}</p>
+                <p class="work-jobs-job-quiet">{noteLine(note)}</p>
+              </li>
+            </ul>
+
+            <form e:if={data.canWork} class="work-jobs-job-note-form" onsubmit={() => onNote(data, ui)}>
+              <Field label="Add a note" error={ui.noteError}>
+                <Textarea name="note" value={ui.note} rows={3} maxlength={4000} />
+              </Field>
+              <Button type="submit" loading={ui.noting}>Add note</Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card e:if={data.canSchedule}>
+        <CardContent>
+          <form onsubmit={() => onSchedule(data, ui)}>
+            <FormSection title="Schedule">
+              <Field label="Day" description="Leave empty for no day yet." disabled={!canMove(data)}>
+                <Input type="date" name="day" value={ui.schedule.day} />
+              </Field>
+
+              <FormRow>
+                <Field label="From" disabled={!canMove(data)}>
+                  <Input type="time" name="from" value={ui.schedule.from} />
+                </Field>
+
+                <Field label="To" disabled={!canMove(data)}>
+                  <Input type="time" name="to" value={ui.schedule.to} />
+                </Field>
+              </FormRow>
+
+              <Field label="Crew" disabled={!canMove(data)}>
+                <NativeSelect name="crewId" value={ui.schedule.crewId} options={crewChoices(data)} block />
+              </Field>
+            </FormSection>
+
+            <FormFooter>
+              <Button type="submit" variant="outline" disabled={!canMove(data)} loading={ui.saving}>
+                Save schedule
+              </Button>
+              <p class={["work-jobs-job-said", ui.failed && "is-error"]} role="status">{ui.said}</p>
+            </FormFooter>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+
+    <AlertDialog
+      open={ui.cancelOpen}
+      title={`Cancel ${jobName(data.job.number).toLowerCase()}?`}
+      description="A canceled job leaves the board and stays in the list of jobs."
+      finalFocus=".work-jobs-job .page-header-back"
+    >
+      <p class="work-jobs-job-notice" role="alert">{ui.cancelError}</p>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={ui.canceling}>Keep job</AlertDialogCancel>
+        <AlertDialogAction
+          variant="danger"
+          loading={ui.canceling}
+          onclick={(e: MouseEvent) => onCancel(data, ui, e)}
+        >
+          Cancel job
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+  </div>
+</Job>

@@ -1,0 +1,129 @@
+import "./style.css";
+import type { PropertiesData, PropertiesLinks } from "./index";
+import { redirect } from "@elements/app";
+import { Badge } from "@elements/ui/badge";
+import { Button, ButtonLink } from "@elements/ui/button";
+import { Input } from "@elements/ui/input";
+import { PageHeader } from "@elements/ui/page-header";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
+import { ToolbarForm } from "@elements/ui/toolbar";
+import { Property, PropertyStatus, clientName, listQuery, placeLine } from "../../models";
+import { PropertyForm } from "../../templates/property-form";
+
+/* The id of the search, which the table follows. A search or a page is
+   asked for with this id as the address's fragment, so the browser keeps
+   the search and the table in view. */
+const LIST_ID = "work-jobs-properties-list";
+
+/**
+ * The query string of the properties page with a search and a page, as a
+ * link relative to the properties page: `?q=alder&page=2`.
+ */
+export function propertiesQuery(q: string, page: number = 1): string {
+  return listQuery({ q }, page);
+}
+
+/* The street and the place of a property on one line. */
+function address(property: Property): string {
+  const lines = [property.addressLine1, property.addressLine2, placeLine(property)];
+
+  return lines.filter((line) => line !== null && line !== "").join(", ");
+}
+
+function summary(data: PropertiesData): string {
+  return data.total === 1 ? "1 property" : `${data.total} properties`;
+}
+
+/**
+ * The content of the properties page: a search, then a table of the
+ * properties it finds, one page at a time, and for a person with the
+ * ManageProperties action a form that adds a property. data is what the
+ * page's load function returns. links is where the app routes the page of
+ * a property and of a customer.
+ */
+<Properties (
+  data: PropertiesData,
+  links: PropertiesLinks,
+  private adding: { open: boolean } = { open: false },
+)>
+  <div class="work-jobs-properties stack is-lg">
+    <PageHeader title={data.title}>
+      <Button e:if={data.canManage} slot="actions" variant="primary" onclick={() => adding.open = true}>
+        New property
+      </Button>
+    </PageHeader>
+
+    <ToolbarForm id={LIST_ID} action={`#${LIST_ID}`} label="Search properties" summary={summary(data)}>
+      <Input
+        slot="search"
+        type="search"
+        name="q"
+        value={data.q}
+        placeholder="Search by name, street, city or customer"
+        aria-label="Search properties"
+        maxlength={100}
+      />
+
+      <ButtonLink
+        slot="actions"
+        variant="ghost"
+        href={`${propertiesQuery("")}#${LIST_ID}`}
+        disabled={data.q === ""}
+      >
+        Clear search
+      </ButtonLink>
+      <Button slot="actions" type="submit" variant="outline">Search</Button>
+    </ToolbarForm>
+
+    <TableFrame
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.total}
+      href={(page: number) => `${propertiesQuery(data.q, page)}#${LIST_ID}`}
+      filtered={data.q !== ""}
+      emptyTitle="No properties yet."
+      filteredTitle="No properties match the search."
+    >
+      <Table label="Properties">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Property</TableHead>
+              <TableHead>Address</TableHead>
+              <TableHead>Customer</TableHead>
+              <TableHead>Status</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={property of data.properties} e:key={(property: Property) => property.id}>
+              <TableCell wrap>
+                <a class="link-action" href={links.property(property.id)}>{property.name}</a>
+              </TableCell>
+              <TableCell wrap>{address(property)}</TableCell>
+              <TableCell wrap>
+                <a e:if={links.client !== null} href={links.client(property.clientId)}>
+                  {clientName(data.clients, property.clientId)}
+                </a>
+                <span e:else>{clientName(data.clients, property.clientId)}</span>
+              </TableCell>
+              <TableCell>
+                <Badge variant={property.status === PropertyStatus.Active ? "success" : "neutral"}>
+                  {property.status === PropertyStatus.Active ? "Active" : "Archived"}
+                </Badge>
+              </TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
+
+    <PropertyForm
+      e:if={data.canManage}
+      open={adding.open}
+      property={null}
+      clients={data.clients}
+      onSaved={(saved: Property) => redirect(links.property(saved.id))}
+    />
+  </div>
+</Properties>

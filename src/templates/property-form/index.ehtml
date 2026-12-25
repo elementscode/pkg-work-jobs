@@ -1,0 +1,189 @@
+import "./style.css";
+import { Button } from "@elements/ui/button";
+import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
+import { Field } from "@elements/ui/field";
+import { FormRow } from "@elements/ui/form-section";
+import { Input } from "@elements/ui/input";
+import { NativeSelect } from "@elements/ui/native-select";
+import { Textarea } from "@elements/ui/textarea";
+import { ClientOption, Property } from "../../models";
+import { saveProperty } from "../../properties";
+
+/* A property as the form holds it. */
+interface Form {
+  clientId: string;
+  name: string;
+  addressLine1: string;
+  addressLine2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  country: string;
+  accessNote: string;
+  saving: boolean;
+
+  /* What is wrong, and the field it is about. An empty field is a refusal
+     by the server, shown over the buttons. */
+  error: string;
+  errorField: "" | "client" | "name" | "address";
+}
+
+function formOf(property: Property | null): Form {
+  return {
+    clientId: property?.clientId ?? "",
+    name: property?.name ?? "",
+    addressLine1: property?.addressLine1 ?? "",
+    addressLine2: property?.addressLine2 ?? "",
+    city: property?.city ?? "",
+    region: property?.region ?? "",
+    postalCode: property?.postalCode ?? "",
+    country: property?.country ?? "",
+    accessNote: property?.accessNote ?? "",
+    saving: false,
+    error: "",
+    errorField: "",
+  };
+}
+
+function clientChoices(clients: ClientOption[]): { value: string; label: string }[] {
+  return [{ value: "", label: "Choose a customer" }].concat(
+    clients.map((client) => ({ value: client.id, label: client.name })),
+  );
+}
+
+function errorOf(form: Form, field: Form["errorField"]): string {
+  return form.errorField === field ? form.error : "";
+}
+
+function refuse(form: Form, field: Form["errorField"], error: string): void {
+  form.errorField = field;
+  form.error = error;
+}
+
+/* Saves the property and tells the page. The dialog stays open until the
+   server answers, and shows a refusal. */
+function onSave(property: Property | null, form: Form, done: (saved: Property) => unknown): void {
+  refuse(form, "", "");
+
+  if (property === null && form.clientId === "") {
+    refuse(form, "client", "Choose a customer.");
+
+    return;
+  }
+
+  if (form.name.trim() === "") {
+    refuse(form, "name", "A property needs a name.");
+
+    return;
+  }
+
+  if (form.addressLine1.trim() === "") {
+    refuse(form, "address", "A property needs an address.");
+
+    return;
+  }
+
+  let saved: Property | null = null;
+
+  form.saving = true;
+
+  try {
+    saved = saveProperty({
+      id: property?.id,
+      clientId: property === null ? form.clientId : undefined,
+      name: form.name,
+      addressLine1: form.addressLine1,
+      addressLine2: form.addressLine2,
+      city: form.city,
+      region: form.region,
+      postalCode: form.postalCode,
+      country: form.country,
+      accessNote: form.accessNote,
+    });
+  } catch (err) {
+    refuse(form, "", (err as Error).message);
+    form.saving = false;
+  }
+
+  if (saved !== null) {
+    done(saved);
+  }
+}
+
+/**
+ * The dialog that adds a property, or with `property` changes it: its
+ * customer, its name, its address and its access note. A stored property
+ * keeps its customer, so the form of one has no customer field. open is
+ * two-way: the page sets it true, and the dialog sets it false when it
+ * closes. clients is the customers a new property can belong to. onSaved is
+ * called with the property once it is stored, and the page goes on from
+ * there.
+ */
+<PropertyForm (
+  open: boolean = false,
+  property: Property | null,
+  clients: ClientOption[],
+  onSaved: (property: Property) => unknown,
+  private form: Form = formOf(property),
+)>
+  <Dialog open={open} title={property === null ? "New Property" : "Edit Property"} size="lg">
+    <form
+      class="work-jobs-property-form"
+      novalidate
+      onsubmit={() => onSave(property, form, (saved: Property) => onSaved(saved))}
+    >
+      <Field e:if={property === null} label="Customer" error={errorOf(form, "client")}>
+        <NativeSelect name="clientId" value={form.clientId} options={clientChoices(clients)} block />
+      </Field>
+
+      <Field label="Name" description="What the business calls the place, such as Home." error={errorOf(form, "name")}>
+        <Input name="name" value={form.name} maxlength={200} />
+      </Field>
+
+      <Field label="Street" error={errorOf(form, "address")}>
+        <Input name="addressLine1" value={form.addressLine1} maxlength={200} autocomplete="off" />
+      </Field>
+
+      <Field label="Apartment, suite or unit" reserveError={false}>
+        <Input name="addressLine2" value={form.addressLine2} maxlength={200} autocomplete="off" />
+      </Field>
+
+      <FormRow>
+        <Field label="City" reserveError={false}>
+          <Input name="city" value={form.city} maxlength={200} autocomplete="off" />
+        </Field>
+
+        <Field label="State or region" reserveError={false}>
+          <Input name="region" value={form.region} maxlength={200} autocomplete="off" />
+        </Field>
+      </FormRow>
+
+      <FormRow>
+        <Field label="Postal code" reserveError={false}>
+          <Input name="postalCode" value={form.postalCode} maxlength={200} autocomplete="off" />
+        </Field>
+
+        <Field label="Country" reserveError={false}>
+          <Input name="country" value={form.country} maxlength={200} autocomplete="off" />
+        </Field>
+      </FormRow>
+
+      <Field
+        label="Access note"
+        description="What a crew needs to get in: a gate code, a dog, where to park."
+        reserveError={false}
+      >
+        <Textarea name="accessNote" value={form.accessNote} rows={2} maxlength={4000} />
+      </Field>
+
+      <p class="work-jobs-property-form-error" role="alert">{errorOf(form, "")}</p>
+
+      <DialogFooter>
+        <DialogClose><Button>Cancel</Button></DialogClose>
+        <Button type="submit" variant="primary" loading={form.saving}>
+          {property === null ? "Add property" : "Save property"}
+        </Button>
+      </DialogFooter>
+    </form>
+  </Dialog>
+</PropertyForm>

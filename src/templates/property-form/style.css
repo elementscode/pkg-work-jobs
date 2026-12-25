@@ -1,0 +1,18 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-property-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  /* The line a refused property is explained on. It keeps its height while
+     it says nothing, so the buttons under it do not move. */
+  .work-jobs-property-form-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+}

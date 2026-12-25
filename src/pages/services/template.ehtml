@@ -1,0 +1,345 @@
+import "./style.css";
+import type { ServicesData } from "./index";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Field } from "@elements/ui/field";
+import { FormFooter, FormRow, FormSection } from "@elements/ui/form-section";
+import { Input } from "@elements/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@elements/ui/item";
+import { PageHeader } from "@elements/ui/page-header";
+import { Textarea } from "@elements/ui/textarea";
+import {
+  Service,
+  ServiceStatus,
+  dollarsText,
+  formatCents,
+  formatDuration,
+  parseDollars,
+} from "../../models";
+import { archiveService, saveService } from "../../price-list";
+
+const FORM_ID = "work-jobs-services-form";
+
+/* A service as the form holds it. An empty id is a service being added. */
+interface ServiceForm {
+  id: string;
+  name: string;
+  description: string;
+  minutes: string;
+  price: string;
+}
+
+/* What the page keeps while it is open. */
+interface ServicesState {
+  services: Service[];
+  form: ServiceForm;
+  saving: boolean;
+
+  /* What is wrong, and the field it is about. An empty field is a refusal
+     by the server, shown over the buttons. */
+  error: string;
+  errorField: "" | "name" | "minutes" | "price";
+  archiveOpen: boolean;
+  archiving: Service | null;
+  archiveError: string;
+  archiveSaving: boolean;
+}
+
+const BLANK: ServiceForm = { id: "", name: "", description: "", minutes: "", price: "" };
+
+function formOf(service: Service): ServiceForm {
+  return {
+    id: service.id,
+    name: service.name,
+    description: service.description ?? "",
+    minutes: String(service.durationMinutes),
+    price: dollarsText(service.priceCents),
+  };
+}
+
+/* The services in use by name, then the archived ones. */
+function inOrder(services: Service[]): Service[] {
+  const byName = (a: Service, b: Service) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+  const active = services.filter((service) => service.status === ServiceStatus.Active);
+  const archived = services.filter((service) => service.status !== ServiceStatus.Active);
+
+  return active.sort(byName).concat(archived.sort(byName));
+}
+
+/* Puts a saved service in the list, in the place of the one it changed. */
+function keep(state: ServicesState, saved: Service): void {
+  state.services = state.services.filter((service) => service.id !== saved.id).concat([saved]);
+}
+
+function errorOf(state: ServicesState, field: ServicesState["errorField"]): string {
+  return state.errorField === field ? state.error : "";
+}
+
+function refuse(state: ServicesState, field: ServicesState["errorField"], error: string): void {
+  state.errorField = field;
+  state.error = error;
+}
+
+/* Puts a service in the form and brings the form into view. */
+function edit(state: ServicesState, service: Service): void {
+  state.form = formOf(service);
+  refuse(state, "", "");
+
+  document.getElementById(FORM_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.querySelector<HTMLElement>(`#${FORM_ID} input`)?.focus({ preventScroll: true });
+}
+
+function cancelEdit(state: ServicesState): void {
+  state.form = { ...BLANK };
+  refuse(state, "", "");
+}
+
+function save(data: ServicesData, state: ServicesState): void {
+  const form = state.form;
+  const minutes = Number(form.minutes);
+  let priceCents: number | undefined = undefined;
+
+  refuse(state, "", "");
+
+  if (form.name.trim() === "") {
+    refuse(state, "name", "A service needs a name.");
+
+    return;
+  }
+
+  if (form.minutes.trim() === "" || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    refuse(state, "minutes", "A visit takes from 1 minute to 24 hours.");
+
+    return;
+  }
+
+  if (data.canBill) {
+    const typed = form.price.trim() === "" ? 0 : parseDollars(form.price);
+
+    if (typed === null) {
+      refuse(state, "price", "A price is an amount such as 65 or 65.50.");
+
+      return;
+    }
+
+    priceCents = typed;
+  }
+
+  state.saving = true;
+
+  try {
+    const saved = saveService({
+      id: form.id === "" ? undefined : form.id,
+      name: form.name,
+      description: form.description,
+      durationMinutes: minutes,
+      priceCents,
+    });
+
+    keep(state, saved);
+    state.form = { ...BLANK };
+  } catch (err) {
+    refuse(state, "", (err as Error).message);
+  }
+
+  state.saving = false;
+}
+
+/* Offers an archived service to new jobs again. */
+function restore(state: ServicesState, service: Service): void {
+  refuse(state, "", "");
+
+  try {
+    keep(state, saveService({ id: service.id, name: service.name, status: ServiceStatus.Active }));
+  } catch (err) {
+    refuse(state, "", (err as Error).message);
+  }
+}
+
+function askArchive(state: ServicesState, service: Service): void {
+  state.archiving = service;
+  state.archiveError = "";
+  state.archiveOpen = true;
+}
+
+/* Archives the service the dialog asks about. The dialog stays open until
+   the server answers, and shows a refusal. */
+function archiveNow(state: ServicesState, e: MouseEvent): void {
+  e.preventDefault();
+
+  if (state.archiving === null) {
+    return;
+  }
+
+  state.archiveSaving = true;
+  state.archiveError = "";
+
+  try {
+    keep(state, archiveService(state.archiving.id));
+
+    if (state.form.id === state.archiving.id) {
+      state.form = { ...BLANK };
+    }
+
+    state.archiveOpen = false;
+  } catch (err) {
+    state.archiveError = (err as Error).message;
+  }
+
+  state.archiveSaving = false;
+}
+
+/* What a service's line says under its name: its description and how long
+   a visit takes. */
+function lineOf(service: Service): string {
+  const takes = formatDuration(service.durationMinutes);
+
+  return service.description === null ? takes : `${service.description} ${takes}.`;
+}
+
+/**
+ * The content of the price list: every service with its description, how
+ * long a visit takes and its price, and for a person with the
+ * ManageServices action a form that adds a service or changes the one
+ * whose Edit button was pressed, and Archive, which asks first. A price is
+ * drawn, and set, by a person with the Bill action. data is what the page's
+ * load function returns.
+ */
+<Services (
+  data: ServicesData,
+  private state: ServicesState = {
+    services: data.services,
+    form: { ...BLANK },
+    saving: false,
+    error: "",
+    errorField: "",
+    archiveOpen: false,
+    archiving: null,
+    archiveError: "",
+    archiveSaving: false,
+  },
+)>
+  <div class="work-jobs-services stack is-lg">
+    <PageHeader
+      title={data.title}
+      description="What the business does at a property, how long a visit takes and what it costs."
+    />
+
+    <p e:if={state.services.length === 0} class="work-jobs-services-quiet">No services yet.</p>
+
+    <ItemGroup e:else gap label="Services">
+      <Item
+        e:for={service of inOrder(state.services)}
+        e:key={(service: Service) => service.id}
+        variant="outline"
+        size="sm"
+      >
+        <ItemContent>
+          <ItemTitle>
+            {service.name}
+            <Badge e:if={service.status === ServiceStatus.Archived} variant="neutral">Archived</Badge>
+          </ItemTitle>
+          <ItemDescription>{lineOf(service)}</ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          <span e:if={data.canBill && service.priceCents !== null} class="work-jobs-services-price">
+            {formatCents(service.priceCents ?? 0, data.currency)}
+          </span>
+          <Button
+            e:if={data.canManage}
+            variant="ghost"
+            size="sm"
+            aria-label={`Edit ${service.name}`}
+            onclick={() => edit(state, service)}
+          >
+            Edit
+          </Button>
+          <Button
+            e:if={data.canManage && service.status === ServiceStatus.Active}
+            variant="ghost"
+            size="sm"
+            aria-label={`Archive ${service.name}`}
+            onclick={() => askArchive(state, service)}
+          >
+            Archive
+          </Button>
+          <Button
+            e:if={data.canManage && service.status === ServiceStatus.Archived}
+            variant="ghost"
+            size="sm"
+            aria-label={`Restore ${service.name}`}
+            onclick={() => restore(state, service)}
+          >
+            Restore
+          </Button>
+        </ItemActions>
+      </Item>
+    </ItemGroup>
+
+    <form
+      e:if={data.canManage}
+      id={FORM_ID}
+      class="work-jobs-services-form"
+      novalidate
+      onsubmit={() => save(data, state)}
+    >
+      <FormSection
+        layout="split"
+        title={state.form.id === "" ? "Add a Service" : "Change a Service"}
+        description="A new job and a new plan take the service's price and duration. Jobs already made keep theirs."
+      >
+        <Field label="Name" error={errorOf(state, "name")}>
+          <Input name="name" value={state.form.name} maxlength={200} autocomplete="off" />
+        </Field>
+
+        <Field label="Description" reserveError={false}>
+          <Textarea name="description" value={state.form.description} rows={2} maxlength={4000} />
+        </Field>
+
+        <FormRow>
+          <Field label="Minutes a visit takes" error={errorOf(state, "minutes")}>
+            <Input name="minutes" value={state.form.minutes} inputmode="numeric" placeholder="45" />
+          </Field>
+
+          <Field e:if={data.canBill} label="Price" error={errorOf(state, "price")}>
+            <Input name="price" value={state.form.price} inputmode="decimal" placeholder="65" />
+          </Field>
+        </FormRow>
+
+        <p class="work-jobs-services-error" role="alert">{errorOf(state, "")}</p>
+      </FormSection>
+
+      <FormFooter layout="split">
+        <Button type="submit" variant="primary" class="work-jobs-services-save" loading={state.saving}>
+          {state.form.id === "" ? "Add service" : "Save service"}
+        </Button>
+        <Button disabled={state.form.id === ""} onclick={() => cancelEdit(state)}>Cancel</Button>
+      </FormFooter>
+    </form>
+
+    <AlertDialog
+      open={state.archiveOpen}
+      title={`Archive ${state.archiving?.name ?? "this service"}?`}
+      description="It stays on the jobs and plans that have it, and no new job is given it."
+    >
+      <p class="work-jobs-services-error" role="alert">{state.archiveError}</p>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={state.archiveSaving}>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          variant="danger"
+          loading={state.archiveSaving}
+          onclick={(e: MouseEvent) => archiveNow(state, e)}
+        >
+          Archive service
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+  </div>
+</Services>

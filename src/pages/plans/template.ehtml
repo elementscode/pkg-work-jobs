@@ -1,0 +1,110 @@
+import "./style.css";
+import type { PlansData, PlansLinks } from "./index";
+import { Badge } from "@elements/ui/badge";
+import { PageHeader } from "@elements/ui/page-header";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
+import { Tabs, TabsList, TabsTriggerLink } from "@elements/ui/tabs";
+import {
+  PlanRow,
+  PlanStatus,
+  formatCents,
+  formatDay,
+  formatWindow,
+  listQuery,
+  planRhythm,
+  planStatusName,
+} from "../../models";
+
+/* The id of the table. A status or a page is asked for with this id as the
+   address's fragment, so the browser keeps the table in view. */
+const LIST_ID = "work-jobs-plans-list";
+
+/**
+ * The query string of the plans page with a status and a page, as a link
+ * relative to the plans page: `?status=paused&page=2`.
+ */
+export function plansQuery(status: string, page: number = 1): string {
+  return listQuery({ status }, page);
+}
+
+function statusVariant(status: PlanStatus): "success" | "warning" | "neutral" {
+  if (status === PlanStatus.Active) {
+    return "success";
+  }
+
+  return status === PlanStatus.Paused ? "warning" : "neutral";
+}
+
+/**
+ * The content of the plans page: a table of the recurring plans, one page
+ * at a time, each with its property, its service, how often it repeats,
+ * its crew and the day of its next visit. A plan is added and changed on
+ * its property's page. The price column is drawn for a person with the Bill
+ * action. data is what the page's load function returns. links is where
+ * the app routes the page of a property.
+ */
+<Plans (data: PlansData, links: PlansLinks)>
+  <div class="work-jobs-plans stack is-lg">
+    <PageHeader title={data.title} description="A plan is added and changed on its property's page.">
+      <Tabs value={data.status === "" ? "all" : data.status}>
+        <TabsList label="Status">
+          <TabsTriggerLink value="all" href={`${plansQuery("")}#${LIST_ID}`}>All</TabsTriggerLink>
+          <TabsTriggerLink value="active" href={`${plansQuery("active")}#${LIST_ID}`}>Active</TabsTriggerLink>
+          <TabsTriggerLink value="paused" href={`${plansQuery("paused")}#${LIST_ID}`}>Paused</TabsTriggerLink>
+          <TabsTriggerLink value="ended" href={`${plansQuery("ended")}#${LIST_ID}`}>Ended</TabsTriggerLink>
+        </TabsList>
+      </Tabs>
+    </PageHeader>
+
+    <TableFrame
+      id={LIST_ID}
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.total}
+      href={(page: number) => `${plansQuery(data.status, page)}#${LIST_ID}`}
+      filtered={data.status !== ""}
+      emptyTitle="No recurring plans yet."
+      filteredTitle="No plans have this status."
+    >
+      <Table label="Plans">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Property</TableHead>
+              <TableHead>Service</TableHead>
+              <TableHead>How often</TableHead>
+              <TableHead>Crew</TableHead>
+              <TableHead>Next visit</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead e:if={data.canBill} align="end">Price</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={plan of data.plans} e:key={(plan: PlanRow) => plan.id}>
+              <TableCell wrap>
+                <a class="link-action work-jobs-plans-first" href={links.property(plan.propertyId)}>
+                  {plan.propertyName}
+                </a>
+                <span class="work-jobs-plans-second">{plan.addressLine1}</span>
+              </TableCell>
+              <TableCell wrap>{plan.serviceName}</TableCell>
+              <TableCell>
+                <span class="work-jobs-plans-first">{planRhythm(plan)}</span>
+                <span class="work-jobs-plans-second">{formatWindow(plan.startMinute, plan.endMinute)}</span>
+              </TableCell>
+              <TableCell>{plan.crewName ?? ""}</TableCell>
+              <TableCell>{plan.nextOn === null ? "" : formatDay(plan.nextOn)}</TableCell>
+              <TableCell>
+                <Badge variant={statusVariant(plan.status)}>{planStatusName(plan.status)}</Badge>
+              </TableCell>
+              <TableCell e:if={data.canBill} align="end" class="work-jobs-plans-number">
+                {plan.priceCents === null ? "" : formatCents(plan.priceCents, data.currency)}
+              </TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
+  </div>
+</Plans>

@@ -1,0 +1,264 @@
+import "./style.css";
+import type { MyDayData, MyDayLinks } from "./index";
+import { Button } from "@elements/ui/button";
+import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
+import { Field } from "@elements/ui/field";
+import { PageHeader } from "@elements/ui/page-header";
+import { Textarea } from "@elements/ui/textarea";
+import { addJobNote, finishJob, startJob } from "../../jobs";
+import { JobStatus, LiveJob, clientName, formatLongDay, formatTime, jobName } from "../../models";
+import { JobCard } from "../../templates/job-card";
+
+/* The dialog that finishes a job or adds a note to one. */
+interface Sheet {
+  open: boolean;
+  kind: "finish" | "note";
+  jobId: string;
+  number: number;
+  text: string;
+  error: string;
+  saving: boolean;
+}
+
+/* What the page keeps for itself. */
+interface DayUi {
+  /* Why the last Start was refused, in the server's words. */
+  notice: string;
+
+  /* The job a button was pressed on, and the status it had then. The
+     button shows that it is working until the job's status changes. */
+  pressed: { id: string; status: JobStatus } | null;
+  sheet: Sheet;
+}
+
+/* How long a pressed button waits for its job to change, in milliseconds. */
+const PRESSED_MS = 4000;
+
+function byRank(a: LiveJob, b: LiveJob): number {
+  return a.boardRank - b.boardRank || (a.id < b.id ? -1 : 1);
+}
+
+/* The day's jobs in the crew's order. */
+function inOrder(data: MyDayData): LiveJob[] {
+  return data.jobs === null ? [] : data.jobs.sort(byRank);
+}
+
+/* The job the crew is on: the one in progress, or the next one to start.
+   Its button is the page's one dark button. */
+function currentId(jobs: LiveJob[]): string {
+  const working = jobs.find((job) => job.status === JobStatus.InProgress);
+  const next = jobs.find((job) => job.status === JobStatus.Scheduled);
+
+  return (working ?? next)?.id ?? "";
+}
+
+/* What the header says under the title: the day and the crew. */
+function headline(data: MyDayData): string {
+  const day = formatLongDay(data.day);
+
+  return data.crewName === null ? day : `${day} · ${data.crewName}`;
+}
+
+/* What the line over the list says: "3 of 15 done". */
+function progress(jobs: LiveJob[]): string {
+  const done = jobs.filter((job) => job.status === JobStatus.Done).length;
+
+  return `${done} of ${jobs.length} done`;
+}
+
+function noteCount(job: LiveJob): string {
+  return job.notes === 1 ? "1 note" : `${job.notes} notes`;
+}
+
+function isPressed(ui: DayUi, job: LiveJob): boolean {
+  return ui.pressed !== null && ui.pressed.id === job.id && ui.pressed.status === job.status;
+}
+
+/* Marks a job's button as working until the job's status changes. */
+function press(ui: DayUi, job: LiveJob): void {
+  const pressed = { id: job.id, status: job.status };
+
+  ui.pressed = pressed;
+
+  setTimeout(() => {
+    if (ui.pressed === pressed) {
+      ui.pressed = null;
+    }
+  }, PRESSED_MS);
+}
+
+function message(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/* Starts a job. The job's new status reaches this page, the board and
+   every other phone of the crew through the live jobs. */
+function onStart(ui: DayUi, job: LiveJob): void {
+  ui.notice = "";
+  press(ui, job);
+
+  try {
+    startJob(job.id);
+  } catch (err) {
+    ui.pressed = null;
+    ui.notice = message(err, "The job was not started. Try again.");
+  }
+}
+
+function ask(ui: DayUi, job: LiveJob, kind: "finish" | "note"): void {
+  ui.notice = "";
+
+  ui.sheet = {
+    open: true,
+    kind,
+    jobId: job.id,
+    number: job.number,
+    text: "",
+    error: "",
+    saving: false,
+  };
+}
+
+/* Finishes the job the dialog names, with what was typed as its note, or
+   adds what was typed as a note. The dialog stays open until the server
+   answers, and shows a refusal. */
+function onSheet(data: MyDayData, ui: DayUi): void {
+  const sheet = ui.sheet;
+  const job = data.jobs?.get(sheet.jobId);
+
+  if (sheet.kind === "note" && sheet.text.trim() === "") {
+    sheet.error = "A note needs text.";
+
+    return;
+  }
+
+  sheet.saving = true;
+  sheet.error = "";
+
+  try {
+    if (sheet.kind === "finish") {
+      if (job) {
+        press(ui, job);
+      }
+
+      finishJob(sheet.jobId, sheet.text);
+    } else {
+      addJobNote(sheet.jobId, sheet.text);
+    }
+
+    sheet.open = false;
+  } catch (err) {
+    ui.pressed = null;
+    sheet.error = message(err, "That was not saved. Try again.");
+  }
+
+  sheet.saving = false;
+}
+
+function sheetTitle(sheet: Sheet): string {
+  const name = jobName(sheet.number).toLowerCase();
+
+  return sheet.kind === "finish" ? `Finish ${name}` : `Add a note to ${name}`;
+}
+
+/**
+ * The content of a crew's day, built for a phone: each job of the current
+ * user's crew as a card, in the crew's order, with its time window, its
+ * address, the access note, the instructions, and Start, then Finish with
+ * an optional note, and Add note. It shows no price. The page is live: a
+ * job the office adds, moves or takes away changes here at once. data is
+ * what the page's load function returns. links is where the app routes the
+ * page of a job.
+ */
+<MyDay (
+  data: MyDayData,
+  links: MyDayLinks,
+  private ui: DayUi = {
+    notice: "",
+    pressed: null,
+    sheet: {
+      open: false,
+      kind: "finish",
+      jobId: "",
+      number: 0,
+      text: "",
+      error: "",
+      saving: false,
+    },
+  },
+)>
+  <div class="work-jobs-my-day stack is-md">
+    <PageHeader title={data.title} description={headline(data)} />
+
+    <p e:if={inOrder(data).length === 0} class="work-jobs-my-day-empty">No jobs today.</p>
+
+    <div e:else class="work-jobs-my-day-line">
+      <p class="work-jobs-my-day-notice" role="alert">{ui.notice}</p>
+      <p class="work-jobs-my-day-progress">{progress(inOrder(data))}</p>
+    </div>
+
+    <ol class="work-jobs-my-day-list">
+      <li
+        e:for={job of inOrder(data)}
+        e:key={(job: LiveJob) => job.id}
+        class="card work-jobs-my-day-job"
+        data-work-jobs-day-job={job.id}
+      >
+        <JobCard
+          job={job}
+          href={links.job(job.id)}
+          client={clientName(data.clients, job.clientId)}
+          detail
+        >
+          <div class="work-jobs-my-day-actions">
+            <Button
+              e:if={data.canWork && job.status === JobStatus.Scheduled}
+              variant={currentId(inOrder(data)) === job.id ? "primary" : "outline"}
+              class="work-jobs-my-day-main"
+              loading={isPressed(ui, job)}
+              onclick={() => onStart(ui, job)}
+            >
+              Start
+            </Button>
+            <Button
+              e:if={data.canWork && job.status === JobStatus.InProgress}
+              variant="primary"
+              class="work-jobs-my-day-main"
+              loading={isPressed(ui, job)}
+              onclick={() => ask(ui, job, "finish")}
+            >
+              Finish
+            </Button>
+            <p e:if={job.status === JobStatus.Done} class="work-jobs-my-day-main work-jobs-my-day-finished">
+              Finished at {job.finishedAt === null ? "" : formatTime(job.finishedAt)}
+            </p>
+
+            <span e:if={job.notes > 0} class="work-jobs-my-day-notes">{noteCount(job)}</span>
+            <Button e:if={data.canWork} class="work-jobs-my-day-note" onclick={() => ask(ui, job, "note")}>
+              Add note
+            </Button>
+          </div>
+        </JobCard>
+      </li>
+    </ol>
+
+    <Dialog
+      open={ui.sheet.open}
+      title={sheetTitle(ui.sheet)}
+      finalFocus={`[data-work-jobs-day-job="${ui.sheet.jobId}"] a`}
+    >
+      <form class="work-jobs-my-day-form" onsubmit={() => onSheet(data, ui)}>
+        <Field label={ui.sheet.kind === "finish" ? "Note, if there is one" : "Note"} error={ui.sheet.error}>
+          <Textarea name="note" value={ui.sheet.text} rows={4} maxlength={4000} />
+        </Field>
+
+        <DialogFooter>
+          <DialogClose><Button>Cancel</Button></DialogClose>
+          <Button type="submit" variant="primary" loading={ui.sheet.saving}>
+            {ui.sheet.kind === "finish" ? "Finish job" : "Add note"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  </div>
+</MyDay>

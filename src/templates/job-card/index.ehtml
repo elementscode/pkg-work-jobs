@@ -1,0 +1,96 @@
+import "./style.css";
+import { Badge } from "@elements/ui/badge";
+import {
+  JobStatus,
+  LiveJob,
+  formatDay,
+  formatDuration,
+  formatWindow,
+  jobName,
+  jobStatusName,
+  jobStatusVariant,
+  placeLine,
+} from "../../models";
+
+/* What the first line of a card says: the job's time window, or for a job
+   with no day the day its customer asked for. */
+function whenText(job: LiveJob): string {
+  if (job.scheduledOn === null && job.preferredOn !== null) {
+    return `Asked for ${formatDay(job.preferredOn)}`;
+  }
+
+  return formatWindow(job.startMinute, job.endMinute);
+}
+
+/* Whether a card says where its job stands. A job that waits for its day
+   says nothing: its column says it. */
+function isMarked(job: LiveJob): boolean {
+  return job.status === JobStatus.InProgress || job.status === JobStatus.Done;
+}
+
+/* The customer and the property on one line: "Harbor Dental · Home". */
+function whoText(client: string, job: LiveJob): string {
+  return client === "" ? job.propertyName : `${client} · ${job.propertyName}`;
+}
+
+/**
+ * One job as a card. The board draws it small: the time window, the street
+ * as the link to the job, the customer and the property, the service and a
+ * mark for a job that is in progress or done. With `detail` it is the card
+ * of a crew's day on a phone: the whole address as text, the access note
+ * and the instructions, with the job's number as the link. It shows no
+ * price. `href` is the address of the job's page, from the page's links.
+ * `client` is the customer's name and `crew` the crew's, each left out when
+ * empty. The `menu` slot is the end of the first line, and the default slot
+ * is under the card's text, for its buttons.
+ */
+<JobCard (
+  job: LiveJob,
+  href: string,
+  client: string = "",
+  crew: string = "",
+  detail: boolean = false,
+)>
+  <div class={["work-jobs-card", detail && "is-detail"]} data-status={job.status}>
+    <div class="work-jobs-card-top">
+      <span class="work-jobs-card-when">{whenText(job)}</span>
+      <Badge e:if={detail} variant={jobStatusVariant(job.status)}>{jobStatusName(job.status)}</Badge>
+      <slot name="menu" />
+    </div>
+
+    <div e:if={detail} class="work-jobs-card-place">
+      <p class="work-jobs-card-address">
+        <span>{job.addressLine1}</span>
+        <span e:if={job.addressLine2 !== null}>{job.addressLine2}</span>
+        <span e:if={placeLine(job) !== ""}>{placeLine(job)}</span>
+      </p>
+      <p class="work-jobs-card-who">{whoText(client, job)}</p>
+      <p class="work-jobs-card-what">
+        <span>{job.serviceName} · {formatDuration(job.durationMinutes)}</span>
+        <a class="work-jobs-card-number" href={href}>{jobName(job.number)}</a>
+      </p>
+    </div>
+
+    <dl e:if={detail && (job.accessNote !== null || job.instructions !== null)} class="work-jobs-card-notes">
+      <div e:if={job.accessNote !== null}>
+        <dt>Access</dt>
+        <dd>{job.accessNote}</dd>
+      </div>
+      <div e:if={job.instructions !== null}>
+        <dt>Instructions</dt>
+        <dd>{job.instructions}</dd>
+      </div>
+    </dl>
+
+    <a e:if={!detail} class="work-jobs-card-street" href={href}>{job.addressLine1}</a>
+    <p e:if={!detail} class="work-jobs-card-who">{whoText(client, job)}</p>
+
+    <div e:if={!detail} class="work-jobs-card-foot">
+      <span class="work-jobs-card-service">{job.serviceName}</span>
+      <span e:if={crew !== ""} class="work-jobs-card-crew">{crew}</span>
+      <Badge e:if={isMarked(job)} variant={jobStatusVariant(job.status)}>{jobStatusName(job.status)}</Badge>
+    </div>
+
+    <slot />
+  </div>
+</JobCard>

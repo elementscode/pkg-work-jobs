@@ -1,0 +1,94 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-job {
+    min-width: 0;
+  }
+
+  /* The line a refused Start, Finish or Cancel is explained on. It keeps
+     its height while it says nothing, and takes the place of the gap under
+     the header. */
+  .work-jobs-job-notice {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-job > .work-jobs-job-notice {
+    margin-block: calc(var(--space-3) * -1);
+  }
+
+  /* The facts and the notes beside the schedule. On a narrow screen the
+     schedule goes under. */
+  .work-jobs-job-panels {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: var(--space-6);
+    align-items: start;
+  }
+
+  /* The fields are as wide as their card. The class is written twice so
+     this rule holds whichever of the two stylesheets the browser reads
+     last. */
+  .work-jobs-job-panels.work-jobs-job-panels :is(.form-section, .form-footer) {
+    --form-section-fields: 100%;
+  }
+
+  .work-jobs-job-heading {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-h4);
+  }
+
+  .work-jobs-job-quiet {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-job-notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .work-jobs-job-note {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  .work-jobs-job-note-form {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    margin-block-start: var(--space-5);
+  }
+
+  .work-jobs-job-note-form .field {
+    width: 100%;
+  }
+
+  /* What the last save said. The line keeps its height while it says
+     nothing. */
+  .work-jobs-job-said {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-job-said.is-error {
+    color: var(--danger-ink);
+  }
+
+  @media (max-width: 60rem) {
+    .work-jobs-job-panels {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

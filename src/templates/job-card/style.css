@@ -1,0 +1,157 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* A job as a card. The card has no box of its own: the board's card or
+     the day's list item around it draws the border. */
+  .work-jobs-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0-5);
+    min-width: 0;
+  }
+
+  /* The time window, and at the line's end the status or the card's menu. */
+  .work-jobs-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: 1.5rem;
+  }
+
+  .work-jobs-card-when {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-soft);
+    font-size: var(--text-caption);
+    font-variant-numeric: tabular-nums lining-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The street is the card's name on the board, and the link to the job. */
+  .work-jobs-card-street {
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+
+  .work-jobs-card-street:hover {
+    text-decoration: underline;
+  }
+
+  .work-jobs-card-who {
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink-soft);
+    font-size: var(--text-caption);
+    line-height: var(--leading-snug);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The service at the start of the last line, and the crew and the status
+     at its end. The line keeps the height of a status, so a job that starts
+     does not make its card taller. */
+  .work-jobs-card-foot {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: 1.5rem;
+    font-size: var(--text-caption);
+  }
+
+  .work-jobs-card-service {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .work-jobs-card-crew {
+    flex: none;
+    color: var(--ink-soft);
+    white-space: nowrap;
+  }
+
+  /* The card of a crew's day: larger type, read at arm's length on a
+     phone, and the whole address. */
+  .work-jobs-card.is-detail {
+    gap: var(--space-3);
+  }
+
+  .work-jobs-card.is-detail .work-jobs-card-when {
+    color: var(--ink);
+    font-size: var(--text-body);
+    font-weight: var(--weight-semibold);
+  }
+
+  .work-jobs-card-place {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .work-jobs-card-address {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+    overflow-wrap: anywhere;
+  }
+
+  .work-jobs-card.is-detail .work-jobs-card-who {
+    font-size: var(--text-sm);
+    white-space: normal;
+  }
+
+  .work-jobs-card-what {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-card-number {
+    white-space: nowrap;
+  }
+
+  /* The access note and the instructions, each under its own small label. */
+  .work-jobs-card-notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding-block-start: var(--space-3);
+    border-block-start: var(--surface-border-width) solid var(--surface-border);
+  }
+
+  .work-jobs-card-notes dt {
+    color: var(--ink-soft);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-medium);
+  }
+
+  .work-jobs-card-notes dd {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+}

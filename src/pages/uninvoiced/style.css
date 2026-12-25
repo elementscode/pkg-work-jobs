@@ -1,0 +1,125 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-uninvoiced {
+    min-width: 0;
+  }
+
+  .work-jobs-uninvoiced-quiet {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  /* The line a refused invoice is explained on. It keeps its height while empty. */
+  .work-jobs-uninvoiced-error {
+    min-height: calc(var(--text-sm) * var(--leading-body));
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* The page is sized by the space it is given, so it also fits beside an
+     app's sidebar. */
+  .work-jobs-uninvoiced-wrap {
+    container-type: inline-size;
+  }
+
+  .work-jobs-uninvoiced-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .work-jobs-uninvoiced-client {
+    min-width: 0;
+    padding: var(--space-3) var(--space-4);
+  }
+
+  /* One customer on one line: the toggle, the name, the oldest day, the
+     amount and the action. The amounts keep their own column, so they line
+     up from customer to customer. */
+  .work-jobs-uninvoiced-row,
+  .work-jobs-uninvoiced-total {
+    display: grid;
+    grid-template-columns: var(--control-height-sm) minmax(0, 1fr) 11rem 8rem 9rem;
+    grid-template-areas: "toggle name oldest amount action";
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .work-jobs-uninvoiced-toggle {
+    grid-area: toggle;
+  }
+
+  .work-jobs-uninvoiced-name {
+    grid-area: name;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .work-jobs-uninvoiced-name a {
+    font-weight: var(--weight-medium);
+  }
+
+  .work-jobs-uninvoiced-oldest {
+    grid-area: oldest;
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+  }
+
+  .work-jobs-uninvoiced-amount {
+    grid-area: amount;
+    text-align: end;
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .work-jobs-uninvoiced-action {
+    grid-area: action;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .work-jobs-uninvoiced-lines {
+    padding-block-start: var(--space-3);
+  }
+
+  .work-jobs-uninvoiced-number {
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+
+  /* The grand total sits under the customers with its amount in their column. */
+  .work-jobs-uninvoiced-total {
+    padding: var(--space-3) var(--space-4);
+    border-block-start: var(--surface-border-width) solid var(--rule-strong);
+    font-weight: var(--weight-semibold);
+  }
+
+  .work-jobs-uninvoiced-total-label {
+    grid-area: name;
+  }
+
+  /* In a narrow space a customer takes three lines: the name and the
+     amount, then the oldest day, then the action. */
+  @container (max-width: 44rem) {
+    .work-jobs-uninvoiced-row,
+    .work-jobs-uninvoiced-total {
+      grid-template-columns: var(--control-height-sm) minmax(0, 1fr) auto;
+      grid-template-areas:
+        "toggle name amount"
+        "toggle oldest oldest"
+        "action action action";
+    }
+
+    .work-jobs-uninvoiced-total {
+      grid-template-areas: "toggle name amount";
+    }
+  }
+}

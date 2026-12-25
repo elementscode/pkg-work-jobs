@@ -1,0 +1,575 @@
+import "./style.css";
+import type { PropertyData, PropertyLinks } from "./index";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Card, CardContent } from "@elements/ui/card";
+import { DetailItem, DetailList } from "@elements/ui/detail-list";
+import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
+import { Field } from "@elements/ui/field";
+import { FormRow } from "@elements/ui/form-section";
+import { Input } from "@elements/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@elements/ui/item";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import {
+  CrewStatus,
+  PlanRow,
+  PlanStatus,
+  Property as StoredProperty,
+  PropertyStatus,
+  dollarsText,
+  formatCents,
+  formatDay,
+  formatWindow,
+  minuteOf,
+  parseDollars,
+  placeLine,
+  planRhythm,
+  planStatusName,
+  timeText,
+  weekdayName,
+  weekdayOf,
+} from "../../models";
+import { savePlan, setPlanStatus } from "../../plans";
+import { archiveProperty, saveProperty } from "../../properties";
+import { JobList } from "../../templates/job-list";
+import { PropertyForm } from "../../templates/property-form";
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/* A plan as the form holds it. An empty id is a plan being added. */
+interface PlanForm {
+  open: boolean;
+  id: string;
+  serviceId: string;
+  everyWeeks: string;
+  weekday: string;
+  from: string;
+  to: string;
+  crewId: string;
+  startsOn: string;
+  endsOn: string;
+  price: string;
+  saving: boolean;
+
+  /* What is wrong, and the field it is about. An empty field is a refusal
+     by the server, shown over the buttons. */
+  error: string;
+  errorField: "" | "service" | "every" | "window" | "starts" | "price";
+}
+
+/* What the page keeps for itself. */
+interface PropertyUi {
+  editing: boolean;
+  plan: PlanForm;
+
+  /* What the confirmation asks about: archiving the property, or ending a
+     plan. */
+  asking: "" | "archive" | "end";
+  askOpen: boolean;
+  askPlan: PlanRow | null;
+  askError: string;
+  askSaving: boolean;
+
+  /* Why a pause, a resume or a restore was refused. */
+  notice: string;
+}
+
+const WEEKDAY_CHOICES: Choice[] = [1, 2, 3, 4, 5, 6, 7].map((weekday) => {
+  return { value: String(weekday), label: weekdayName(weekday) };
+});
+
+function blankPlan(data: PropertyData): PlanForm {
+  return {
+    open: false,
+    id: "",
+    serviceId: "",
+    everyWeeks: "1",
+    weekday: String(weekdayOf(data.today)),
+    from: "",
+    to: "",
+    crewId: "",
+    startsOn: data.today,
+    endsOn: "",
+    price: "",
+    saving: false,
+    error: "",
+    errorField: "",
+  };
+}
+
+function planFormOf(plan: PlanRow): PlanForm {
+  return {
+    open: true,
+    id: plan.id,
+    serviceId: plan.serviceId,
+    everyWeeks: String(plan.everyWeeks),
+    weekday: String(plan.weekday),
+    from: timeText(plan.startMinute),
+    to: timeText(plan.endMinute),
+    crewId: plan.crewId ?? "",
+    startsOn: plan.startsOn,
+    endsOn: plan.endsOn ?? "",
+    price: dollarsText(plan.priceCents),
+    saving: false,
+    error: "",
+    errorField: "",
+  };
+}
+
+/* The services a plan can have: the ones in use, and the plan's own. */
+function serviceChoices(data: PropertyData, form: PlanForm): Choice[] {
+  const choices = [{ value: "", label: "Choose a service" }].concat(
+    data.services.map((service) => ({ value: service.id, label: service.name })),
+  );
+
+  const own = data.plans.find((plan) => plan.id === form.id);
+
+  if (own && !data.services.some((service) => service.id === own.serviceId)) {
+    choices.push({ value: own.serviceId, label: own.serviceName });
+  }
+
+  return choices;
+}
+
+/* The crews a plan can have: the ones in use, and the plan's own. */
+function crewChoices(data: PropertyData, form: PlanForm): Choice[] {
+  const own = data.plans.find((plan) => plan.id === form.id)?.crewId ?? "";
+  const offered = data.crews.filter((crew) => crew.status === CrewStatus.Active || crew.id === own);
+
+  return [{ value: "", label: "No usual crew" }].concat(
+    offered.map((crew) => ({ value: crew.id, label: crew.name })),
+  );
+}
+
+/* The price a plan of the form's service gets when the field is left empty. */
+function servicePrice(data: PropertyData, form: PlanForm): string {
+  return dollarsText(data.services.find((service) => service.id === form.serviceId)?.priceCents ?? null);
+}
+
+/* What a plan's line says under its service: how often, when and who. */
+function planLine(plan: PlanRow): string {
+  const crew = plan.crewName ?? "No usual crew";
+
+  return `${planRhythm(plan)} · ${formatWindow(plan.startMinute, plan.endMinute)} · ${crew}`;
+}
+
+/* What a plan's line says at its end: its next visit, or why it has none. */
+function nextText(plan: PlanRow): string {
+  if (plan.status !== PlanStatus.Active) {
+    return planStatusName(plan.status);
+  }
+
+  return plan.nextOn === null ? "No visit to come" : `Next visit ${formatDay(plan.nextOn)}`;
+}
+
+function errorOf(form: PlanForm, field: PlanForm["errorField"]): string {
+  return form.errorField === field ? form.error : "";
+}
+
+function refuse(form: PlanForm, field: PlanForm["errorField"], error: string): void {
+  form.errorField = field;
+  form.error = error;
+}
+
+function message(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/* Saves the plan. The page is then read again, because a saved plan makes
+   the visits of the next 8 weeks. */
+function onSavePlan(data: PropertyData, form: PlanForm): void {
+  const everyWeeks = Number(form.everyWeeks);
+  let priceCents: number | undefined = undefined;
+
+  refuse(form, "", "");
+
+  if (form.serviceId === "") {
+    refuse(form, "service", "Choose a service.");
+
+    return;
+  }
+
+  if (!Number.isInteger(everyWeeks) || everyWeeks < 1 || everyWeeks > 52) {
+    refuse(form, "every", "A plan repeats every 1 to 52 weeks.");
+
+    return;
+  }
+
+  if ((form.from === "") !== (form.to === "")) {
+    refuse(form, "window", "Set both times of the window, or neither.");
+
+    return;
+  }
+
+  if (form.startsOn === "") {
+    refuse(form, "starts", "A plan needs a first day.");
+
+    return;
+  }
+
+  if (data.canBill && form.price.trim() !== "") {
+    const typed = parseDollars(form.price);
+
+    if (typed === null) {
+      refuse(form, "price", "A price is an amount such as 65 or 65.50.");
+
+      return;
+    }
+
+    priceCents = typed;
+  }
+
+  form.saving = true;
+
+  try {
+    savePlan({
+      id: form.id === "" ? undefined : form.id,
+      propertyId: data.property.id,
+      serviceId: form.serviceId,
+      crewId: form.crewId === "" ? null : form.crewId,
+      everyWeeks,
+      weekday: Number(form.weekday),
+      startMinute: form.from === "" ? null : minuteOf(form.from),
+      endMinute: form.to === "" ? null : minuteOf(form.to),
+      startsOn: form.startsOn,
+      endsOn: form.endsOn === "" ? null : form.endsOn,
+      priceCents,
+    });
+
+    location.reload();
+  } catch (err) {
+    refuse(form, "", message(err, "The plan was not saved. Try again."));
+    form.saving = false;
+  }
+}
+
+/* Pauses a plan or makes it active again, and reads the page again. */
+function onStatus(ui: PropertyUi, plan: PlanRow, status: PlanStatus): void {
+  ui.notice = "";
+
+  try {
+    setPlanStatus(plan.id, status);
+    location.reload();
+  } catch (err) {
+    ui.notice = message(err, "The plan was not changed. Try again.");
+  }
+}
+
+/* Makes an archived property take jobs again, and reads the page again. */
+function onRestore(ui: PropertyUi, property: StoredProperty): void {
+  ui.notice = "";
+
+  try {
+    saveProperty({
+      id: property.id,
+      name: property.name,
+      addressLine1: property.addressLine1,
+      status: PropertyStatus.Active,
+    });
+
+    location.reload();
+  } catch (err) {
+    ui.notice = message(err, "The property was not restored. Try again.");
+  }
+}
+
+function ask(ui: PropertyUi, asking: "archive" | "end", plan: PlanRow | null): void {
+  ui.asking = asking;
+  ui.askPlan = plan;
+  ui.askError = "";
+  ui.askOpen = true;
+}
+
+function askTitle(data: PropertyData, ui: PropertyUi): string {
+  if (ui.asking === "end" && ui.askPlan !== null) {
+    return `End the ${ui.askPlan.serviceName} plan?`;
+  }
+
+  return `Archive ${data.property.name}, ${data.property.addressLine1}?`;
+}
+
+function askText(ui: PropertyUi): string {
+  if (ui.asking === "end") {
+    return "Its visits to come that are still only scheduled are taken away. An ended plan makes no more visits.";
+  }
+
+  return "It stays on the jobs done there and takes no new job.";
+}
+
+/* Archives the property or ends the plan the dialog asks about. The
+   dialog stays open until the server answers, and shows a refusal. */
+function onConfirm(data: PropertyData, ui: PropertyUi, e: MouseEvent): void {
+  e.preventDefault();
+
+  ui.askSaving = true;
+  ui.askError = "";
+
+  try {
+    if (ui.asking === "end" && ui.askPlan !== null) {
+      setPlanStatus(ui.askPlan.id, PlanStatus.Ended);
+    } else {
+      archiveProperty(data.property.id);
+    }
+
+    location.reload();
+  } catch (err) {
+    ui.askError = message(err, "That was not saved. Try again.");
+    ui.askSaving = false;
+  }
+}
+
+function visitsNote(data: PropertyData): string {
+  return data.jobTotal > data.jobs.length ? `The latest ${data.jobs.length} of ${data.jobTotal} visits.` : "";
+}
+
+/**
+ * The content of the page of one property: its address and access note
+ * with a form that changes them, its recurring plans with a form that adds
+ * or changes one, and its visits, the ones to come and the latest ones
+ * behind. A plan's price and a visit's price are drawn for a person with
+ * the Bill action. data is what the page's load function returns. links is
+ * where the app routes the properties page, the page of a job and of a
+ * customer.
+ */
+<Property (
+  data: PropertyData,
+  links: PropertyLinks,
+  private ui: PropertyUi = {
+    editing: false,
+    plan: blankPlan(data),
+    asking: "",
+    askOpen: false,
+    askPlan: null,
+    askError: "",
+    askSaving: false,
+    notice: "",
+  },
+)>
+  <div class="work-jobs-property stack is-lg">
+    <PageHeader title={data.title} backHref={links.properties} backText="Properties">
+      <Badge e:if={data.property.status === PropertyStatus.Archived} slot="badge" variant="neutral">Archived</Badge>
+
+      <p e:if={data.clientName !== ""} slot="description">
+        <a e:if={links.client !== null} href={links.client(data.property.clientId)}>{data.clientName}</a>
+        <span e:else>{data.clientName}</span>
+      </p>
+
+      <Button e:if={data.canManage} slot="actions" onclick={() => ui.editing = true}>Edit</Button>
+      <Button
+        e:if={data.canManage && data.property.status === PropertyStatus.Active}
+        slot="actions"
+        onclick={() => ask(ui, "archive", null)}
+      >
+        Archive
+      </Button>
+      <Button
+        e:if={data.canManage && data.property.status === PropertyStatus.Archived}
+        slot="actions"
+        onclick={() => onRestore(ui, data.property)}
+      >
+        Restore
+      </Button>
+    </PageHeader>
+
+    <p class="work-jobs-property-notice" role="alert">{ui.notice}</p>
+
+    <Card>
+      <CardContent>
+        <DetailList columns={2}>
+          <DetailItem label="Street" value={data.property.addressLine1} />
+          <DetailItem
+            e:if={data.property.addressLine2 !== null}
+            label="Apartment, suite or unit"
+            value={data.property.addressLine2}
+          />
+          <DetailItem label="City" value={placeLine(data.property)} unknownText="None" />
+          <DetailItem e:if={data.property.country !== null} label="Country" value={data.property.country} />
+          <DetailItem label="Access note" value={data.property.accessNote} unknownText="None" wide />
+        </DetailList>
+      </CardContent>
+    </Card>
+
+    <section class="stack is-sm">
+      <div class="work-jobs-property-head">
+        <h2 class="work-jobs-property-heading">Plans</h2>
+        <Button
+          e:if={data.canPlan && data.property.status === PropertyStatus.Active}
+          size="sm"
+          onclick={() => ui.plan = { ...blankPlan(data), open: true }}
+        >
+          Add plan
+        </Button>
+      </div>
+
+      <p e:if={data.plans.length === 0} class="work-jobs-property-quiet">No recurring plans.</p>
+
+      <ItemGroup e:else gap label="Plans">
+        <Item e:for={plan of data.plans} e:key={(plan: PlanRow) => plan.id} variant="outline" size="sm">
+          <ItemContent>
+            <ItemTitle>{plan.serviceName}</ItemTitle>
+            <ItemDescription>{planLine(plan)}</ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <span class="work-jobs-property-quiet">{nextText(plan)}</span>
+            <span e:if={data.canBill && plan.priceCents !== null} class="work-jobs-property-price">
+              {formatCents(plan.priceCents ?? 0, data.currency)}
+            </span>
+            <Button
+              e:if={data.canPlan && plan.status !== PlanStatus.Ended}
+              variant="ghost"
+              size="sm"
+              aria-label={`Edit the ${plan.serviceName} plan`}
+              onclick={() => ui.plan = planFormOf(plan)}
+            >
+              Edit
+            </Button>
+            <Button
+              e:if={data.canPlan && plan.status === PlanStatus.Active}
+              variant="ghost"
+              size="sm"
+              aria-label={`Pause the ${plan.serviceName} plan`}
+              onclick={() => onStatus(ui, plan, PlanStatus.Paused)}
+            >
+              Pause
+            </Button>
+            <Button
+              e:if={data.canPlan && plan.status === PlanStatus.Paused}
+              variant="ghost"
+              size="sm"
+              aria-label={`Resume the ${plan.serviceName} plan`}
+              onclick={() => onStatus(ui, plan, PlanStatus.Active)}
+            >
+              Resume
+            </Button>
+            <Button
+              e:if={data.canPlan && plan.status !== PlanStatus.Ended}
+              variant="ghost"
+              size="sm"
+              aria-label={`End the ${plan.serviceName} plan`}
+              onclick={() => ask(ui, "end", plan)}
+            >
+              End
+            </Button>
+          </ItemActions>
+        </Item>
+      </ItemGroup>
+    </section>
+
+    <section class="stack is-sm">
+      <div class="work-jobs-property-head">
+        <h2 class="work-jobs-property-heading">Visits</h2>
+        <span class="work-jobs-property-quiet">{visitsNote(data)}</span>
+      </div>
+
+      <Card>
+        <CardContent>
+          <JobList
+            jobs={data.jobs}
+            today={data.today}
+            links={{ job: links.job }}
+            prices={data.canBill}
+            currency={data.currency}
+          />
+        </CardContent>
+      </Card>
+    </section>
+
+    <PropertyForm
+      e:if={data.canManage}
+      open={ui.editing}
+      property={data.property}
+      clients={[]}
+      onSaved={() => location.reload()}
+    />
+
+    <Dialog e:if={data.canPlan} open={ui.plan.open} title={ui.plan.id === "" ? "New Plan" : "Edit Plan"} size="lg">
+      <form class="work-jobs-property-form" novalidate onsubmit={() => onSavePlan(data, ui.plan)}>
+        <Field label="Service" error={errorOf(ui.plan, "service")}>
+          <NativeSelect
+            name="serviceId"
+            value={ui.plan.serviceId}
+            options={serviceChoices(data, ui.plan)}
+            block
+          />
+        </Field>
+
+        <FormRow>
+          <Field label="Every how many weeks" error={errorOf(ui.plan, "every")}>
+            <Input type="number" name="everyWeeks" value={ui.plan.everyWeeks} min={1} max={52} inputmode="numeric" />
+          </Field>
+
+          <Field label="Day of the week">
+            <NativeSelect name="weekday" value={ui.plan.weekday} options={WEEKDAY_CHOICES} block />
+          </Field>
+        </FormRow>
+
+        <FormRow>
+          <Field label="From" error={errorOf(ui.plan, "window")}>
+            <Input type="time" name="from" value={ui.plan.from} />
+          </Field>
+
+          <Field label="To">
+            <Input type="time" name="to" value={ui.plan.to} />
+          </Field>
+        </FormRow>
+
+        <Field label="Usual crew" reserveError={false}>
+          <NativeSelect name="crewId" value={ui.plan.crewId} options={crewChoices(data, ui.plan)} block />
+        </Field>
+
+        <FormRow>
+          <Field label="Starts" error={errorOf(ui.plan, "starts")}>
+            <Input type="date" name="startsOn" value={ui.plan.startsOn} />
+          </Field>
+
+          <Field label="Ends" description="Leave empty for no end.">
+            <Input type="date" name="endsOn" value={ui.plan.endsOn} />
+          </Field>
+        </FormRow>
+
+        <Field
+          e:if={data.canBill}
+          label="Price of a visit"
+          description="Leave empty to use the service's price."
+          error={errorOf(ui.plan, "price")}
+        >
+          <Input name="price" value={ui.plan.price} placeholder={servicePrice(data, ui.plan)} inputmode="decimal" />
+        </Field>
+
+        <p class="work-jobs-property-error" role="alert">{errorOf(ui.plan, "")}</p>
+
+        <DialogFooter>
+          <DialogClose><Button>Cancel</Button></DialogClose>
+          <Button type="submit" variant="primary" loading={ui.plan.saving}>
+            {ui.plan.id === "" ? "Add plan" : "Save plan"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+
+    <AlertDialog open={ui.askOpen} title={askTitle(data, ui)} description={askText(ui)}>
+      <p class="work-jobs-property-error" role="alert">{ui.askError}</p>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={ui.askSaving}>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          variant="danger"
+          loading={ui.askSaving}
+          onclick={(e: MouseEvent) => onConfirm(data, ui, e)}
+        >
+          {ui.asking === "end" ? "End plan" : "Archive property"}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+  </div>
+</Property>

@@ -1,0 +1,97 @@
+import "./style.css";
+import { Badge } from "@elements/ui/badge";
+import {
+  JobListLinks,
+  JobStatus,
+  ListedJob,
+  formatCents,
+  formatDay,
+  formatWindow,
+  jobStatusName,
+  jobStatusVariant,
+} from "../../models";
+
+/* Whether a visit is still to come: it is not done and not canceled, and
+   its day is today or later, or it has no day yet. */
+function isComing(job: ListedJob, today: string): boolean {
+  if (job.status === JobStatus.Done || job.status === JobStatus.Canceled) {
+    return false;
+  }
+
+  return job.scheduledOn === null || job.scheduledOn >= today;
+}
+
+/* The visits to come, the nearest first and the ones with no day last. */
+function coming(jobs: ListedJob[], today: string): ListedJob[] {
+  return jobs.filter((job) => isComing(job, today)).sort((a, b) => {
+    const first = a.scheduledOn ?? "9999-12-31";
+    const second = b.scheduledOn ?? "9999-12-31";
+
+    return first < second ? -1 : Number(first > second) || a.number - b.number;
+  });
+}
+
+/* The visits behind, the latest first. */
+function past(jobs: ListedJob[], today: string): ListedJob[] {
+  return jobs.filter((job) => !isComing(job, today)).sort((a, b) => {
+    const first = a.scheduledOn ?? "";
+    const second = b.scheduledOn ?? "";
+
+    return first > second ? -1 : Number(first < second) || b.number - a.number;
+  });
+}
+
+function dayText(job: ListedJob): string {
+  return job.scheduledOn === null ? "No day yet" : formatDay(job.scheduledOn);
+}
+
+/**
+ * The visits of one customer or one property: the ones to come, the
+ * nearest first, then the ones behind, the latest first. Each has its day,
+ * its time window, its service, its property and its status. A price is
+ * drawn only with `prices`. The list reads nothing: `jobs` are rows the
+ * page loaded, such as those of `jobsOfClient`, so a page of the app's own,
+ * such as a customer's portal, decides whose visits they are. `today` is
+ * the day that divides the two groups, such as "2026-06-01". `links.job` is
+ * the address of a job's page, or null for a reader with no such page.
+ */
+<JobList (
+  jobs: ListedJob[],
+  today: string,
+  links: JobListLinks,
+  prices: boolean = false,
+  currency: string = "USD",
+)>
+  <div class="work-jobs-list">
+    <section e:for={group of [
+      { title: "Upcoming", empty: "No upcoming visits.", rows: coming(jobs, today) },
+      { title: "Past", empty: "No past visits.", rows: past(jobs, today) },
+    ]}>
+      <h3 class="work-jobs-list-title">{group.title}</h3>
+
+      <p e:if={group.rows.length === 0} class="work-jobs-list-empty">{group.empty}</p>
+
+      <ul class="work-jobs-list-rows">
+        <li e:for={job of group.rows} e:key={(job: ListedJob) => job.id} class="work-jobs-list-row">
+          <div class="work-jobs-list-when">
+            <a e:if={links.job !== null} class="work-jobs-list-day" href={links.job(job.id)}>{dayText(job)}</a>
+            <span e:else class="work-jobs-list-day">{dayText(job)}</span>
+            <span class="work-jobs-list-quiet">{formatWindow(job.startMinute, job.endMinute)}</span>
+          </div>
+
+          <div class="work-jobs-list-what">
+            <span>{job.serviceName}</span>
+            <span class="work-jobs-list-quiet">{job.propertyName}, {job.addressLine1}</span>
+          </div>
+
+          <div class="work-jobs-list-end">
+            <span e:if={prices && job.priceCents !== null} class="work-jobs-list-price">
+              {formatCents(job.priceCents ?? 0, currency)}
+            </span>
+            <Badge variant={jobStatusVariant(job.status)}>{jobStatusName(job.status)}</Badge>
+          </div>
+        </li>
+      </ul>
+    </section>
+  </div>
+</JobList>

@@ -1,0 +1,361 @@
+import "./style.css";
+import type { CrewsData } from "./index";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Checkbox } from "@elements/ui/checkbox";
+import { Field } from "@elements/ui/field";
+import { FormFooter, FormSection } from "@elements/ui/form-section";
+import { Input } from "@elements/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@elements/ui/item";
+import { Label } from "@elements/ui/label";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { saveCrew, setCrewMembers } from "../../crews";
+import { Crew, CrewStatus, UserOption, userName } from "../../models";
+
+const FORM_ID = "work-jobs-crews-form";
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/* A crew as the form holds it. An empty id is a crew being added. members
+   says for each person's id whether the person is in the crew. */
+interface CrewForm {
+  id: string;
+  name: string;
+  members: Record<string, boolean>;
+  leadUserId: string;
+}
+
+/* What the page keeps while it is open. */
+interface CrewsState {
+  crews: Crew[];
+  form: CrewForm;
+  saving: boolean;
+
+  /* What is wrong. With `named` it is about the name, and otherwise it is
+     shown over the buttons. */
+  error: string;
+  named: boolean;
+  archiveOpen: boolean;
+  archiving: Crew | null;
+  archiveError: string;
+  archiveSaving: boolean;
+}
+
+function blankForm(): CrewForm {
+  return { id: "", name: "", members: {}, leadUserId: "" };
+}
+
+function formOf(crew: Crew): CrewForm {
+  const members: Record<string, boolean> = {};
+
+  for (const member of crew.members) {
+    members[member.userId] = true;
+  }
+
+  return {
+    id: crew.id,
+    name: crew.name,
+    members,
+    leadUserId: crew.members.find((member) => member.isLead)?.userId ?? "",
+  };
+}
+
+/* The crews in use by name, then the archived ones. */
+function inOrder(crews: Crew[]): Crew[] {
+  const byName = (a: Crew, b: Crew) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+  const active = crews.filter((crew) => crew.status === CrewStatus.Active);
+  const archived = crews.filter((crew) => crew.status !== CrewStatus.Active);
+
+  return active.sort(byName).concat(archived.sort(byName));
+}
+
+/* Puts a saved crew in the list, in the place of the one it changed. */
+function keep(state: CrewsState, saved: Crew): void {
+  state.crews = state.crews.filter((crew) => crew.id !== saved.id).concat([saved]);
+}
+
+function personName(users: UserOption[], userId: string): string {
+  return userName(users, userId) || "A person no longer listed";
+}
+
+/* A crew's members on one line, the lead first: "Ada Park (lead), Ben Ortiz". */
+function membersLine(users: UserOption[], crew: Crew): string {
+  if (crew.members.length === 0) {
+    return "No members.";
+  }
+
+  return crew.members
+    .map((member) => `${personName(users, member.userId)}${member.isLead ? " (lead)" : ""}`)
+    .join(", ");
+}
+
+/* The crew a person is in other than the form's own, or null. A person is
+   in one crew, so the form does not offer such a person. */
+function otherCrew(state: CrewsState, userId: string): Crew | null {
+  const crew = state.crews.find((each) => each.members.some((member) => member.userId === userId));
+
+  return crew && crew.id !== state.form.id ? crew : null;
+}
+
+function memberLabel(state: CrewsState, user: UserOption): string {
+  const crew = otherCrew(state, user.id);
+
+  return crew === null ? user.name : `${user.name}, in ${crew.name}`;
+}
+
+/* The ids of the people the form's boxes are checked for. */
+function chosen(users: UserOption[], form: CrewForm): string[] {
+  return users.filter((user) => form.members[user.id] === true).map((user) => user.id);
+}
+
+/* The people the lead is chosen from: the form's members. */
+function leadChoices(users: UserOption[], form: CrewForm): Choice[] {
+  const members = users.filter((user) => form.members[user.id] === true);
+
+  return [{ value: "", label: "No lead" }].concat(
+    members.map((user) => ({ value: user.id, label: user.name })),
+  );
+}
+
+function refuse(state: CrewsState, error: string, named: boolean = false): void {
+  state.error = error;
+  state.named = named;
+}
+
+/* Puts a crew in the form and brings the form into view. */
+function edit(state: CrewsState, crew: Crew): void {
+  state.form = formOf(crew);
+  refuse(state, "");
+
+  document.getElementById(FORM_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.querySelector<HTMLElement>(`#${FORM_ID} input`)?.focus({ preventScroll: true });
+}
+
+function cancelEdit(state: CrewsState): void {
+  state.form = blankForm();
+  refuse(state, "");
+}
+
+/* Saves the crew's name, then its members and its lead. */
+function save(data: CrewsData, state: CrewsState): void {
+  const form = state.form;
+  const members = chosen(data.users, form);
+
+  refuse(state, "");
+
+  if (form.name.trim() === "") {
+    refuse(state, "A crew needs a name.", true);
+
+    return;
+  }
+
+  state.saving = true;
+
+  try {
+    const saved = saveCrew({ id: form.id === "" ? undefined : form.id, name: form.name });
+
+    // A crew whose members are refused is stored by now, so a second try
+    // changes it.
+    form.id = saved.id;
+    keep(state, saved);
+    keep(state, setCrewMembers(saved.id, members, members.includes(form.leadUserId) ? form.leadUserId : null));
+    state.form = blankForm();
+  } catch (err) {
+    refuse(state, (err as Error).message);
+  }
+
+  state.saving = false;
+}
+
+/* Gives an archived crew jobs again. */
+function restore(state: CrewsState, crew: Crew): void {
+  refuse(state, "");
+
+  try {
+    keep(state, saveCrew({ id: crew.id, name: crew.name, status: CrewStatus.Active }));
+  } catch (err) {
+    refuse(state, (err as Error).message);
+  }
+}
+
+function askArchive(state: CrewsState, crew: Crew): void {
+  state.archiving = crew;
+  state.archiveError = "";
+  state.archiveOpen = true;
+}
+
+/* Archives the crew the dialog asks about. The dialog stays open until the
+   server answers, and shows a refusal. */
+function archiveNow(state: CrewsState, e: MouseEvent): void {
+  e.preventDefault();
+
+  const crew = state.archiving;
+
+  if (crew === null) {
+    return;
+  }
+
+  state.archiveSaving = true;
+  state.archiveError = "";
+
+  try {
+    keep(state, saveCrew({ id: crew.id, name: crew.name, status: CrewStatus.Archived }));
+
+    if (state.form.id === crew.id) {
+      state.form = blankForm();
+    }
+
+    state.archiveOpen = false;
+  } catch (err) {
+    state.archiveError = (err as Error).message;
+  }
+
+  state.archiveSaving = false;
+}
+
+/**
+ * The content of the crews page: every crew with its members and its lead,
+ * and for a person with the ManageCrews action a form that adds a crew or
+ * changes the one whose Edit button was pressed, with a box for each
+ * person of the app's users hook, and Archive, which asks first. A person
+ * is in one crew. data is what the page's load function returns.
+ */
+<Crews (
+  data: CrewsData,
+  private state: CrewsState = {
+    crews: data.crews,
+    form: blankForm(),
+    saving: false,
+    error: "",
+    named: false,
+    archiveOpen: false,
+    archiving: null,
+    archiveError: "",
+    archiveSaving: false,
+  },
+)>
+  <div class="work-jobs-crews stack is-lg">
+    <PageHeader
+      title={data.title}
+      description="The people who do jobs together. A crew's members see its day on their phones."
+    />
+
+    <p e:if={state.crews.length === 0} class="work-jobs-crews-quiet">No crews yet.</p>
+
+    <ItemGroup e:else gap label="Crews">
+      <Item e:for={crew of inOrder(state.crews)} e:key={(crew: Crew) => crew.id} variant="outline" size="sm">
+        <ItemContent>
+          <ItemTitle>
+            {crew.name}
+            <Badge e:if={crew.status === CrewStatus.Archived} variant="neutral">Archived</Badge>
+          </ItemTitle>
+          <ItemDescription>{membersLine(data.users, crew)}</ItemDescription>
+        </ItemContent>
+        <ItemActions e:if={data.canManage}>
+          <Button variant="ghost" size="sm" aria-label={`Edit ${crew.name}`} onclick={() => edit(state, crew)}>
+            Edit
+          </Button>
+          <Button
+            e:if={crew.status === CrewStatus.Active}
+            variant="ghost"
+            size="sm"
+            aria-label={`Archive ${crew.name}`}
+            onclick={() => askArchive(state, crew)}
+          >
+            Archive
+          </Button>
+          <Button
+            e:if={crew.status === CrewStatus.Archived}
+            variant="ghost"
+            size="sm"
+            aria-label={`Restore ${crew.name}`}
+            onclick={() => restore(state, crew)}
+          >
+            Restore
+          </Button>
+        </ItemActions>
+      </Item>
+    </ItemGroup>
+
+    <form
+      e:if={data.canManage}
+      id={FORM_ID}
+      class="work-jobs-crews-form"
+      novalidate
+      onsubmit={() => save(data, state)}
+    >
+      <FormSection
+        layout="split"
+        title={state.form.id === "" ? "Add a Crew" : "Change a Crew"}
+        description="A person is in one crew. A person of another crew is moved by taking them out of it first."
+      >
+        <Field label="Name" error={state.named ? state.error : ""}>
+          <Input name="name" value={state.form.name} maxlength={200} autocomplete="off" />
+        </Field>
+
+        <fieldset class="work-jobs-crews-members">
+          <legend class="label">Members</legend>
+
+          <p e:if={data.users.length === 0} class="work-jobs-crews-quiet">No person can be in a crew yet.</p>
+
+          <Label e:for={user of data.users} e:key={(user: UserOption) => user.id} class="work-jobs-crews-member">
+            <Checkbox
+              name="members"
+              value={user.id}
+              checked={state.form.members[user.id]}
+              disabled={otherCrew(state, user.id) !== null}
+            />
+            {memberLabel(state, user)}
+          </Label>
+        </fieldset>
+
+        <Field label="Lead" reserveError={false}>
+          <NativeSelect
+            name="leadUserId"
+            value={state.form.leadUserId}
+            options={leadChoices(data.users, state.form)}
+            block
+          />
+        </Field>
+
+        <p class="work-jobs-crews-error" role="alert">{state.named ? "" : state.error}</p>
+      </FormSection>
+
+      <FormFooter layout="split">
+        <Button type="submit" variant="primary" class="work-jobs-crews-save" loading={state.saving}>
+          {state.form.id === "" ? "Add crew" : "Save crew"}
+        </Button>
+        <Button disabled={state.form.id === ""} onclick={() => cancelEdit(state)}>Cancel</Button>
+      </FormFooter>
+    </form>
+
+    <AlertDialog
+      open={state.archiveOpen}
+      title={`Archive ${state.archiving?.name ?? "this crew"}?`}
+      description="It keeps the jobs it has, and no new job is given to it."
+    >
+      <p class="work-jobs-crews-error" role="alert">{state.archiveError}</p>
+
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={state.archiveSaving}>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          variant="danger"
+          loading={state.archiveSaving}
+          onclick={(e: MouseEvent) => archiveNow(state, e)}
+        >
+          Archive crew
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialog>
+  </div>
+</Crews>

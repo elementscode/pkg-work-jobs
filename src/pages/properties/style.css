@@ -1,0 +1,12 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  .work-jobs-properties {
+    min-width: 0;
+  }
+
+  /* The search is as wide as its hint, which names four things. */
+  .work-jobs-properties .toolbar {
+    --toolbar-search-width: 24rem;
+  }
+}
