@@ -337,7 +337,10 @@ function noteLine(note: JobNoteRow): string {
         </a>
         <span e:if={links.client === null && data.clientName !== ""}>{data.clientName}</span>
         <span e:if={data.clientName !== ""}> · </span>
-        <a href={links.property(data.job.propertyId)}>{data.job.propertyName}, {data.job.addressLine1}</a>
+        <a e:if={links.property !== null} href={links.property(data.job.propertyId)}>
+          {data.job.propertyName}, {data.job.addressLine1}
+        </a>
+        <span e:if={links.property === null}>{data.job.propertyName}, {data.job.addressLine1}</span>
       </p>
 
       <Button

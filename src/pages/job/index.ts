@@ -97,8 +97,11 @@ export interface JobLinks {
   /** The jobs page, which the back link opens. */
   jobs: string;
 
-  /** The page of one property. */
-  property: (id: string) => string;
+  /**
+   * The page of one property. null when the reader has no such page, and
+   * the property's name and address are then text with no link.
+   */
+  property: ((id: string) => string) | null;
 
   /**
    * The app's page of one customer. null when the app has no such page, and

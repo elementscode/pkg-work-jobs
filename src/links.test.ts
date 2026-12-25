@@ -172,6 +172,23 @@ test("links", () => {
     }
   });
 
+  test("the page of a job with a null property link draws the property's name and address as text", () => {
+    const me = person();
+
+    setUp({ currentUserId: () => me, createInvoice: () => "inv-1" });
+
+    const made = work();
+    const data = jobLoad(request({ id: made.today.id }), RESPONSE);
+    const linked = clean(new Job({ data, links: LINKS }).toHtml());
+    const plain = clean(new Job({ data, links: { ...LINKS, property: null } }).toHtml());
+    const places = (page: string) => targets(page).filter((target) => target.startsWith("/q7/one-place~"));
+
+    equal(places(linked), [`/q7/one-place~${made.home.id}`]);
+    equal(places(plain), [], "no property href");
+    assert(plain.includes("Home, 12 Quay Street"), "the property's name and address are still drawn");
+    onlyFromLinks("job", plain, ["/q7/every-job", `/q7/who~${HARBOR.id}`]);
+  });
+
   test("the job list links each visit with the link it is given, and draws text with null", () => {
     setUp();
 

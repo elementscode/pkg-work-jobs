@@ -130,7 +130,7 @@ paths, the tag and the data type: `pages/my-day`, `<MyDay>` and `MyDayData`.
 | `board` | `/board` | `job` | |
 | `my-day` | `/myday` | `job` | |
 | `jobs` | `/jobs` | `job`, `property` | `client` |
-| `job` | `/jobs/:id` | `jobs`, `property` | `client`, `invoice`, `board` |
+| `job` | `/jobs/:id` | `jobs` | `property`, `client`, `invoice`, `board` |
 | `properties` | `/properties` | `property` | `client` |
 | `property` | `/properties/:id` | `properties`, `job` | `client` |
 | `plans` | `/plans` | `property` | |
