@@ -105,6 +105,21 @@ function onStart(ui: DayUi, job: LiveJob): void {
   }
 }
 
+/* Whether a job is still to start or to finish. */
+function isOpen(job: LiveJob): boolean {
+  return job.status === JobStatus.Scheduled || job.status === JobStatus.InProgress;
+}
+
+/* A job's one button is Start, and then Finish. It is one button, so the
+   focus stays on it when a started job's button becomes Finish. */
+function onMain(ui: DayUi, job: LiveJob): void {
+  if (job.status === JobStatus.Scheduled) {
+    onStart(ui, job);
+  } else {
+    ask(ui, job, "finish");
+  }
+}
+
 function ask(ui: DayUi, job: LiveJob, kind: "finish" | "note"): void {
   ui.notice = "";
 
@@ -212,22 +227,13 @@ function sheetTitle(sheet: Sheet): string {
         >
           <div class="work-jobs-my-day-actions">
             <Button
-              e:if={data.canWork && job.status === JobStatus.Scheduled}
+              e:if={data.canWork && isOpen(job)}
               variant={currentId(inOrder(data)) === job.id ? "primary" : "outline"}
               class="work-jobs-my-day-main"
               loading={isPressed(ui, job)}
-              onclick={() => onStart(ui, job)}
+              onclick={() => onMain(ui, job)}
             >
-              Start
-            </Button>
-            <Button
-              e:if={data.canWork && job.status === JobStatus.InProgress}
-              variant="primary"
-              class="work-jobs-my-day-main"
-              loading={isPressed(ui, job)}
-              onclick={() => ask(ui, job, "finish")}
-            >
-              Finish
+              {job.status === JobStatus.Scheduled ? "Start" : "Finish"}
             </Button>
             <p e:if={job.status === JobStatus.Done} class="work-jobs-my-day-main work-jobs-my-day-finished">
               Finished at {job.finishedAt === null ? "" : formatTime(job.finishedAt)}

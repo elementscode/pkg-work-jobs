@@ -38,15 +38,10 @@
      and the page's header, so a long column scrolls inside itself, the
      column names stay in view and the page itself does not scroll. */
   .work-jobs-board-page .work-jobs-board {
-    --kanban-column-width: 15rem;
+    --kanban-column-width: 13.75rem;
     --kanban-column-max-height: max(22rem, calc(100dvh - 19rem));
     --kanban-card-gap: var(--space-1-5);
     --kanban-pad: var(--space-3);
-  }
-
-  /* The week has eight columns, so each is narrower. */
-  .work-jobs-board-page .work-jobs-board.is-week {
-    --kanban-column-width: 12.5rem;
   }
 
   /* The columns stand on the page's own white, with one hairline between
@@ -57,23 +52,27 @@
 
   /* A board with more columns than fit scrolls sideways inside itself.
      The edge more columns are past fades out, so a person sees that it
-     scrolls. The template marks which edges those are. */
-  .work-jobs-board .work-jobs-board-lanes[data-more-end] {
-    mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-10)), transparent);
-  }
+     scrolls. The template marks which edges those are. A phone shows one
+     column at a time with a row of column buttons over it, and fades
+     nothing. */
+  @media (min-width: 48rem) {
+    .work-jobs-board .work-jobs-board-lanes[data-more-end] {
+      mask-image: linear-gradient(to right, var(--ink) calc(100% - var(--space-10)), transparent);
+    }
 
-  .work-jobs-board .work-jobs-board-lanes[data-more-start] {
-    mask-image: linear-gradient(to left, var(--ink) calc(100% - var(--space-10)), transparent);
-  }
+    .work-jobs-board .work-jobs-board-lanes[data-more-start] {
+      mask-image: linear-gradient(to left, var(--ink) calc(100% - var(--space-10)), transparent);
+    }
 
-  .work-jobs-board .work-jobs-board-lanes[data-more-start][data-more-end] {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      var(--ink) var(--space-10),
-      var(--ink) calc(100% - var(--space-10)),
-      transparent
-    );
+    .work-jobs-board .work-jobs-board-lanes[data-more-start][data-more-end] {
+      mask-image: linear-gradient(
+        to right,
+        transparent,
+        var(--ink) var(--space-10),
+        var(--ink) calc(100% - var(--space-10)),
+        transparent
+      );
+    }
   }
 
   .work-jobs-board .work-jobs-board-lane {

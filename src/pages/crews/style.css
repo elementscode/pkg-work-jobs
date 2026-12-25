@@ -33,6 +33,11 @@
     border: 0;
   }
 
+  .work-jobs-crews-members legend {
+    margin-block-end: var(--space-1);
+    padding: 0;
+  }
+
   .work-jobs-crews-member {
     display: flex;
     align-items: center;

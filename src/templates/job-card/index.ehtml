@@ -84,10 +84,10 @@ function whoText(client: string, job: LiveJob): string {
 
     <a e:if={!detail} class="work-jobs-card-street" href={href}>{job.addressLine1}</a>
     <p e:if={!detail} class="work-jobs-card-who">{whoText(client, job)}</p>
+    <p e:if={!detail && crew !== ""} class="work-jobs-card-who">{crew}</p>
 
     <div e:if={!detail} class="work-jobs-card-foot">
       <span class="work-jobs-card-service">{job.serviceName}</span>
-      <span e:if={crew !== ""} class="work-jobs-card-crew">{crew}</span>
       <Badge e:if={isMarked(job)} variant={jobStatusVariant(job.status)}>{jobStatusName(job.status)}</Badge>
     </div>
 

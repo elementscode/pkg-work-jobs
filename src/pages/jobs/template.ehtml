@@ -304,7 +304,7 @@ function summary(data: JobsData): string {
                 </span>
                 <span class="work-jobs-jobs-second">{formatWindow(job.startMinute, job.endMinute)}</span>
               </TableCell>
-              <TableCell wrap>
+              <TableCell wrap class="work-jobs-jobs-place">
                 <span class="work-jobs-jobs-first">
                   <a e:if={links.client !== null} href={links.client(job.clientId)}>
                     {clientName(data.clients, job.clientId)}

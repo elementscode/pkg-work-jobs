@@ -48,6 +48,14 @@
     white-space: nowrap;
   }
 
+  /* A plan's next visit, its price and its buttons wrap to a second line
+     in a narrow window, so no button runs past the row's edge. */
+  .work-jobs-property .item-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+
   .work-jobs-property-form {
     display: flex;
     flex-direction: column;

@@ -26,6 +26,12 @@
     display: block;
   }
 
+  /* The customer and the property wrap, but never into a column too narrow
+     to read. */
+  .work-jobs-jobs-place {
+    min-width: 11rem;
+  }
+
   .work-jobs-jobs-second {
     color: var(--ink-soft);
     font-size: var(--text-sm);

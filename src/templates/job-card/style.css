@@ -54,8 +54,7 @@
     white-space: nowrap;
   }
 
-  /* The service at the start of the last line, and the crew and the status
-     at its end. The line keeps the height of a status, so a job that starts
+  /* The service at the start of the last line, and the status at its end. The line keeps the height of a status, so a job that starts
      does not make its card taller. */
   .work-jobs-card-foot {
     display: flex;
@@ -72,12 +71,6 @@
     overflow: hidden;
     color: var(--ink);
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .work-jobs-card-crew {
-    flex: none;
-    color: var(--ink-soft);
     white-space: nowrap;
   }
 
