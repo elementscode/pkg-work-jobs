@@ -806,9 +806,10 @@ function sentJob(input: NewJob): NewJob {
  * job for a change, and about the stored property and its client for a new
  * job and for a change that moves the job to another property. The job's
  * client is always the property's client, read from the property's row. A
- * priceCents also needs the Bill action. With none, a new job, and a job
- * whose service changes, takes the service's price. A caller without the
- * Bill action gets the job back with a null priceCents.
+ * priceCents also needs the Bill action, whatever the amount, and so does
+ * a change of a stored job's service. With no priceCents, a new job, and a
+ * job whose service changes, takes the service's price. A caller without
+ * the Bill action gets the job back with a null priceCents.
  *
  * @rpc
  */
@@ -849,7 +850,15 @@ export function saveJob(input: NewJob): Job {
     authorize(WorkJobsAction.ManageJobs, about);
   }
 
-  if (sent.priceCents !== undefined && sent.priceCents !== stored?.priceCents) {
+  // A price is the Bill action's. A priceCents needs it whatever the amount
+  // is, the stored price included, so the answer tells a caller without
+  // Bill nothing about the stored price. A stored job's change of service
+  // needs it too, because the job would take the new service's price.
+  const reprices = stored !== null
+    && sent.serviceId !== undefined
+    && sent.serviceId !== stored.serviceId;
+
+  if (sent.priceCents !== undefined || reprices) {
     authorize(WorkJobsAction.Bill, about);
   }
 

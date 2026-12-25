@@ -150,8 +150,8 @@ export function recordService(input: NewService): Service {
 
 /**
  * Adds a service to the price list, or with an id changes it. It needs the
- * ManageServices action. Setting or changing the price also needs the Bill
- * action, and a caller without it gets the service back with a null
+ * ManageServices action. A priceCents also needs the Bill action, whatever
+ * the amount, and a caller without it gets the service back with a null
  * priceCents. A new service with no priceCents costs 0.
  *
  * @rpc
@@ -170,7 +170,10 @@ export function saveService(input: NewService): Service {
 
   const priceCents = input.priceCents ?? undefined;
 
-  if (priceCents !== undefined && priceCents !== stored?.priceCents) {
+  // A priceCents needs the Bill action whatever the amount is, the stored
+  // price included, so the answer tells a caller without Bill nothing
+  // about the stored price.
+  if (priceCents !== undefined) {
     authorize(WorkJobsAction.Bill);
   }
 

@@ -250,7 +250,7 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 
 | Function | What it does | Access |
 |---|---|---|
-| `saveJob(input: NewJob): Job` | `@rpc`. Adds a job with no day, or with an `id` changes it. A `NewJob` is `{ propertyId, serviceId }` with the optional `id`, `instructions`, `durationMinutes` and `priceCents`. The job's customer is its property's. Needs `ManageJobs`, and `Bill` for a `priceCents`. | checks access |
+| `saveJob(input: NewJob): Job` | `@rpc`. Adds a job with no day, or with an `id` changes it. A `NewJob` is `{ propertyId, serviceId }` with the optional `id`, `instructions`, `durationMinutes` and `priceCents`. The job's customer is its property's. Needs `ManageJobs`, and `Bill` for a `priceCents` of any amount and for a change of a stored job's service. | checks access |
 | `scheduleJob(id, schedule: JobSchedule): Job` | `@rpc`. Sets any of `{ scheduledOn, startMinute, endMinute, crewId, boardRank }`. A null `scheduledOn` takes the day away. A job that has started is refused. Needs `Schedule`. | checks access |
 | `cancelJob(id): Job` | `@rpc`. Cancels a job that is not done. Needs `ManageJobs`. | checks access |
 | `startJob(id): Job`, `finishJob(id, note?): Job` | `@rpc`. A scheduled job with a crew becomes `inProgress`, then `done`. Two people who press Start at once write once. `finishJob` calls `onFinished`. Needs `Work`. | checks access |
@@ -260,7 +260,7 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 | `saveProperty(input: NewProperty): Property`, `archiveProperty(id): Property` | `@rpc`. A `NewProperty` is `{ clientId, name: "Home", addressLine1 }` with the optional `id`, `addressLine2`, `city`, `region`, `postalCode`, `country`, `accessNote` and `status`. Needs `ManageProperties`. | checks access |
 | `saveService(input: NewService): Service`, `archiveService(id): Service` | `@rpc`. A `NewService` is `{ name, durationMinutes }` with the optional `id`, `description`, `priceCents` and `status`. Needs `ManageServices`, and `Bill` for a `priceCents`. | checks access |
 | `saveCrew(input: NewCrew): Crew`, `setCrewMembers(crewId, userIds, leadUserId?): Crew` | `@rpc`. A person is in one crew. Needs `ManageCrews`. | checks access |
-| `savePlan(input: NewPlan): Plan`, `setPlanStatus(id, status: PlanStatus): Plan` | `@rpc`. A `NewPlan` is `{ propertyId, serviceId, startsOn }` with the optional `id`, `crewId`, `everyWeeks`, `weekday` (1 is Monday), `startMinute`, `endMinute`, `endsOn` and `priceCents`. Saving makes the plan's jobs for 8 weeks from today, whatever its `startsOn`. A changed, paused or ended plan takes away its coming visits that are still scheduled and hold no note. Needs `ManagePlans`. | checks access |
+| `savePlan(input: NewPlan): Plan`, `setPlanStatus(id, status: PlanStatus): Plan` | `@rpc`. A `NewPlan` is `{ propertyId, serviceId, startsOn }` with the optional `id`, `crewId`, `everyWeeks`, `weekday` (1 is Monday), `startMinute`, `endMinute`, `endsOn` and `priceCents`. Saving makes the plan's jobs for 8 weeks from today, whatever its `startsOn`. A changed, paused or ended plan takes away its coming visits that are still scheduled and hold no note. Needs `ManagePlans`, and `Bill` for a `priceCents` of any amount and for a change of a stored plan's service. | checks access |
 | `createInvoiceFor(clientId): string` | `@rpc`. Calls the `createInvoice` hook with `uninvoicedLines(clientId)` inside a `db.tx()` and returns the invoice id. It throws when the hook returns with a job of its lines still uninvoiced. Needs `Bill`. | checks access |
 | `boardDayView(day)`, `boardWeekView(day)`, `crewDayView(day)`, `jobView(id)` | A `LiveView<LiveJob>` of one day (or `"unscheduled"`), one week, the current user's crew's day (null for a person in no crew) and one job. A row has no price. An `update` through a view moves a job as `scheduleJob` does and needs `Schedule`. Each needs `Read`. | checks access |
 | `recordJob`, `recordProperty`, `recordService`, `recordCrew`, `recordCrewMembers`, `recordPlan`, `recordPlanStatus` | The same writes as the `save...` and `set...` functions, for a seed or the app's own code. `recordJob` also takes `scheduledOn`, the window, `crewId`, `source` and `planId`. | no access check: authorize before calling |
@@ -361,11 +361,11 @@ section is `workJobs: { currency: "USD" }`, passed as `config.workJobs`.
 | `ManageServices` | `saveService` and `archiveService`. |
 | `ManageCrews` | `saveCrew` and `setCrewMembers`. |
 | `ManagePlans` | `savePlan` and `setPlanStatus`. |
-| `Bill` | The `load` of the uninvoiced page and `createInvoiceFor`. Setting a `priceCents`. Seeing prices. |
+| `Bill` | The `load` of the uninvoiced page and `createInvoiceFor`. A `priceCents` sent to `saveJob`, `savePlan` or `saveService`, whatever the amount. A change of the service of a stored job or plan, which brings the new service's price. Seeing prices. |
 
 For a person without `Bill`, each `load` and each `@rpc` function returns a
-null `priceCents` on services, plans and jobs. A `LiveJob` has no price for
-anyone.
+null `priceCents` on services, plans and jobs. A new job or plan they add
+takes its service's price. A `LiveJob` has no price for anyone.
 
 ## Tables
 

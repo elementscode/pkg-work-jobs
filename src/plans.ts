@@ -640,9 +640,10 @@ function aboutPlan(clientId: string, propertyId: string, crewId: string | null):
  * Adds a recurring plan, or with an id changes it, and makes the plan's
  * jobs for the next 8 weeks, as recordPlan does. It needs the ManagePlans
  * action, asked about the plan's stored property and that property's
- * client. A priceCents also needs the Bill action. With none, a new plan,
- * and a plan whose service changes, takes the service's price. A caller
- * without the Bill action gets the plan back with a null priceCents.
+ * client. A priceCents also needs the Bill action, whatever the amount,
+ * and so does a change of a stored plan's service. With no priceCents, a
+ * new plan, and a plan whose service changes, takes the service's price. A
+ * caller without the Bill action gets the plan back with a null priceCents.
  *
  * @rpc
  */
@@ -677,7 +678,13 @@ export function savePlan(input: NewPlan): Plan {
 
   const priceCents = input.priceCents ?? undefined;
 
-  if (priceCents !== undefined && priceCents !== stored?.priceCents) {
+  // A price is the Bill action's. A priceCents needs it whatever the amount
+  // is, the stored price included, so the answer tells a caller without
+  // Bill nothing about the stored price. A stored plan's change of service
+  // needs it too, because the plan would take the new service's price.
+  const reprices = stored !== null && serviceId !== undefined && serviceId !== stored.serviceId;
+
+  if (priceCents !== undefined || reprices) {
     authorize(WorkJobsAction.Bill, about);
   }
 

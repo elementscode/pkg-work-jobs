@@ -646,6 +646,68 @@ test("authorize", () => {
     equal(savePlan({ id: made.plan.id, priceCents: 7000 }).priceCents, 7000);
   });
 
+  test("without Bill a sent price is refused whatever it is, and a stored job or plan keeps its service and its price", () => {
+    setUp();
+
+    const made = rows();
+    const hedges = service("Hedges", 12000);
+
+    // A person with Bill gave the job, the plan and the service prices of their own.
+    saveJob({ id: made.queued.id, priceCents: 4321 });
+    savePlan({ id: made.plan.id, priceCents: 8765 });
+    saveService({ id: made.service.id, name: made.service.name, priceCents: 6100 });
+
+    allowOnly(ACTIONS.filter((action) => action !== WorkJobsAction.Bill));
+
+    const refusal = (call: () => unknown): string => {
+      const err = throws(call);
+
+      assert(err instanceof ForbiddenError, `got ${err}`);
+
+      return String(err.message);
+    };
+
+    // The stored price is refused as a wrong price is, so a guess learns nothing.
+    equal(refusal(() => saveJob({ id: made.queued.id, priceCents: 4321 })), refusal(() => saveJob({ id: made.queued.id, priceCents: 1 })));
+    equal(refusal(() => savePlan({ id: made.plan.id, priceCents: 8765 })), refusal(() => savePlan({ id: made.plan.id, priceCents: 1 })));
+
+    equal(
+      refusal(() => saveService({ id: made.service.id, name: made.service.name, priceCents: 6100 })),
+      refusal(() => saveService({ id: made.service.id, name: made.service.name, priceCents: 1 })),
+    );
+
+    // A change of service would bring the new service's price, so it is refused.
+    refusal(() => saveJob({ id: made.queued.id, serviceId: hedges.id }));
+    refusal(() => savePlan({ id: made.plan.id, serviceId: hedges.id }));
+
+    equal([findJob(made.queued.id).serviceId, findJob(made.queued.id).priceCents], [made.service.id, 4321]);
+    equal([findPlan(made.plan.id).serviceId, findPlan(made.plan.id).priceCents], [made.service.id, 8765]);
+    equal(findService(made.service.id).priceCents, 6100);
+
+    // The stored service sent again is no change, and the price stays.
+    saveJob({ id: made.queued.id, serviceId: made.service.id, instructions: "Mind the roses" });
+    savePlan({ id: made.plan.id, serviceId: made.service.id, everyWeeks: 2 });
+
+    equal([findJob(made.queued.id).instructions, findJob(made.queued.id).priceCents], ["Mind the roses", 4321]);
+    equal([findPlan(made.plan.id).everyWeeks, findPlan(made.plan.id).priceCents], [2, 8765]);
+
+    // A new job and a new plan take the service's price.
+    const added = saveJob({ propertyId: made.property.id, serviceId: hedges.id });
+    const planned = savePlan({ propertyId: made.property.id, serviceId: hedges.id, startsOn: DAY });
+
+    equal([added.priceCents, findJob(added.id).priceCents], [null, 12000]);
+    equal([planned.priceCents, findPlan(planned.id).priceCents], [null, 12000]);
+
+    // With Bill the same calls are taken.
+    setUp();
+
+    equal(saveJob({ id: made.queued.id, priceCents: 4321 }).priceCents, 4321);
+    equal(saveJob({ id: made.queued.id, serviceId: hedges.id }).priceCents, 12000);
+    equal(savePlan({ id: made.plan.id, priceCents: 8765 }).priceCents, 8765);
+    equal(savePlan({ id: made.plan.id, serviceId: hedges.id }).priceCents, 12000);
+    equal(saveService({ id: made.service.id, name: made.service.name, priceCents: 6100 }).priceCents, 6100);
+  });
+
   test("the functions an app calls from its own code ask no hook", () => {
     configure();
 
