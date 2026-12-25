@@ -393,7 +393,10 @@ export function sample(options: SampleOptions): SampleCounts {
       recordPlan({
         propertyId,
         serviceId,
-        crewId: crews.length === 0 ? null : crews[each.n % crews.length],
+        // A customer's number, not a property's, picks the crew: a
+        // property's number is even for every first property, which would
+        // give one crew every job.
+        crewId: crews.length === 0 ? null : crews[each.client % crews.length],
         everyWeeks,
         weekday: (each.n % 5) + 1,
         ...WINDOWS[each.n % WINDOWS.length],
