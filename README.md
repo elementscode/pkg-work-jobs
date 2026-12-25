@@ -1,7 +1,7 @@
 # @elements/work-jobs
 
-Jobs at customers' properties for a field service business: a price list,
-crews, recurring plans, a live dispatch board, a crew's day on a phone, and
+Jobs at customers' properties for a field services company: a price list,
+crews, recurring plans, a live schedule board, a crew's day on a phone, and
 finished jobs turned into invoice lines. Money is an integer number of cents.
 
 Its page: https://elements.dev/packages/@elements/work-jobs

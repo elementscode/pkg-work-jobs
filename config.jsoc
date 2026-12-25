@@ -1,7 +1,7 @@
 {
   name: "@elements/work-jobs",
-  description: "Jobs at customers' properties for a field service business: a price list, crews, recurring plans, a live dispatch board, a crew's day on a phone, and finished jobs turned into invoice lines.",
-  keywords: ["job scheduling", "dispatch", "field service", "lawn care", "landscaping", "recurring visits", "crews", "work orders"],
+  description: "Jobs at customers' properties for a field services company: a price list, crews, recurring plans, a live schedule board, a crew's day on a phone, and finished jobs turned into invoice lines.",
+  keywords: ["job scheduling", "schedule board", "dispatch", "field services", "lawn care", "landscaping", "HVAC", "plumbing", "cleaning", "recurring visits", "crews", "work orders"],
   version: "0.1.0",
   engines: {
     elements: ">=0.39.0-0",
