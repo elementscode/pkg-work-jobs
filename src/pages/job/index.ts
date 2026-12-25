@@ -7,7 +7,7 @@ import {
   userOptions,
   workJobsOptions,
 } from "../../configure";
-import { listJobNotes, storedJob } from "../../jobs";
+import { countJobNotes, listJobNotes, storedJob } from "../../jobs";
 import { jobView } from "../../live";
 import {
   CrewOption,
@@ -91,8 +91,11 @@ export interface JobData {
   /** Every crew, for the crew's name and the schedule form. */
   crews: CrewOption[];
 
-  /** The job's notes, the oldest first. */
+  /** The job's latest 100 notes, the oldest of them first. */
   notes: JobNoteRow[];
+
+  /** How many notes the job has in all. */
+  noteTotal: number;
 
   /** The plan the job is a visit of, or null. priceCents is null without the Bill action. */
   plan: Plan | null;
@@ -189,6 +192,7 @@ export default function load(req: Request, res: Response, options: JobOptions = 
     clientName: clientName(clientOptions(), job.clientId),
     crews: crewOptions(),
     notes: listJobNotes(job.id).map((note) => ({ ...note, author: userName(users, note.userId) })),
+    noteTotal: countJobNotes(job.id),
     plan: plan === null || canBill ? plan : withoutPrice(plan),
     invoiceId,
     canSchedule: allowed(WorkJobsAction.Schedule, { ...about, change: JobChange.Schedule }),

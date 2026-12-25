@@ -85,8 +85,9 @@ interface JobUi {
   notes: JobNoteRow[];
 }
 
-/* The job as it is now. A job the live view does not hold was canceled:
-   no view holds a canceled job. */
+/* The job as it is now. A job the live view does not hold is drawn as
+   canceled: no view holds a canceled job. A crew member's view also stops
+   holding a job that went to another crew. */
 function shown(data: JobData): Shown {
   for (const row of data.live) {
     return {
@@ -289,6 +290,11 @@ function onNote(data: JobData, ui: JobUi): void {
   ui.noting = false;
 }
 
+/* How many of the job's notes the page shows, when the job has more. */
+function notesNote(data: JobData): string {
+  return data.noteTotal > data.notes.length ? `The latest ${data.notes.length} of ${data.noteTotal} notes.` : "";
+}
+
 /* Who wrote a note and when: "Ada Park, Dec 21, 2:15 pm". */
 function noteLine(note: JobNoteRow): string {
   const when = formatDateTime(note.createdAt);
@@ -420,6 +426,7 @@ function noteLine(note: JobNoteRow): string {
             <h2 class="work-jobs-job-heading">Notes</h2>
 
             <p e:if={ui.notes.length === 0} class="work-jobs-job-quiet">No notes yet.</p>
+            <p e:if={notesNote(data) !== ""} class="work-jobs-job-quiet">{notesNote(data)}</p>
 
             <ul class="work-jobs-job-notes">
               <li e:for={note of ui.notes} e:key={(note: JobNoteRow) => note.id}>

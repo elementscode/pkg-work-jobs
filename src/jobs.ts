@@ -1,4 +1,4 @@
-import { NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
+import { ForbiddenError, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
 import {
   PAGE_LIMIT,
   TEXT_LIMIT,
@@ -265,9 +265,12 @@ export function dayCounts(fromOn: string, toOn: string): DayCount[] {
   `.all();
 }
 
+/** How many of a job's notes listJobNotes returns: the latest ones. */
+export const JOB_NOTES_LIMIT = 100;
+
 /**
- * The notes of a job, the oldest first. A job id that is not the text of
- * an id has none.
+ * The latest 100 notes of a job, the oldest of them first, and within one
+ * instant by id. A job id that is not the text of an id has none.
  *
  * @server
  */
@@ -278,17 +281,47 @@ export function listJobNotes(jobId: string): JobNote[] {
 
   return db.query<JobNote>`
     select
-      n.id,
-      n.createdAt,
-      n.jobId,
-      n.userId,
-      n.body
+      latest.id,
+      latest.createdAt,
+      latest.jobId,
+      latest.userId,
+      latest.body
+    from (
+      select
+        n.id,
+        n.createdAt,
+        n.jobId,
+        n.userId,
+        n.body
+      from workJobs.jobNotes n
+      where n.jobId = ${jobId}
+      order by
+        n.createdAt desc,
+        n.id desc
+      limit ${JOB_NOTES_LIMIT}::int
+    ) latest
+    order by
+      latest.createdAt,
+      latest.id
+  `.all();
+}
+
+/**
+ * How many notes a job has in all. A job id that is not the text of an id
+ * has none.
+ *
+ * @server
+ */
+export function countJobNotes(jobId: string): number {
+  if (!isId(jobId)) {
+    return 0;
+  }
+
+  return db.query<{ total: number }>`
+    select count(*)::int as total
     from workJobs.jobNotes n
     where n.jobId = ${jobId}
-    order by
-      n.createdAt,
-      n.id
-  `.all();
+  `.firstOrThrow().total;
 }
 
 /* The job with an id, with its row locked until the transaction ends, so
@@ -1012,7 +1045,8 @@ export function finishJob(id: string, note: string | null = null): Job {
 
 /**
  * Adds a note to a job. The author is the current user. It needs the Work
- * action, asked about the stored job.
+ * action, asked about the stored job. A canceled job takes no note: the
+ * call is refused with a ForbiddenError and nothing is written.
  *
  * @rpc
  */
@@ -1023,7 +1057,15 @@ export function addJobNote(jobId: string, body: string): JobNote {
 
   authorize(WorkJobsAction.Work, { ...aboutJob(stored), change });
 
-  return recordNote(stored.id, userId, body);
+  return db.tx(() => {
+    // The job's row is locked, so a note and a cancel at once are served
+    // one after the other, and the note is refused when the cancel won.
+    if (lockJob(stored.id).status === JobStatus.Canceled) {
+      throw new ForbiddenError();
+    }
+
+    return recordNote(stored.id, userId, body);
+  });
 }
 
 /**

@@ -254,7 +254,7 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 | `scheduleJob(id, schedule: JobSchedule): Job` | `@rpc`. Sets any of `{ scheduledOn, startMinute, endMinute, crewId, boardRank }`. A null `scheduledOn` takes the day away. A job that has started is refused. Needs `Schedule`. | checks access |
 | `cancelJob(id): Job` | `@rpc`. Cancels a job that is not done. Needs `ManageJobs`. | checks access |
 | `startJob(id): Job`, `finishJob(id, note?): Job` | `@rpc`. A scheduled job with a crew becomes `inProgress`, then `done`. Two people who press Start at once write once. `finishJob` calls `onFinished`. Needs `Work`. | checks access |
-| `addJobNote(jobId, body): JobNote` | `@rpc`. Adds a note of 1 to 4000 characters by the current user. Needs `Work`. | checks access |
+| `addJobNote(jobId, body): JobNote` | `@rpc`. Adds a note of 1 to 4000 characters by the current user. A canceled job takes no note: a `ForbiddenError`. Needs `Work`. | checks access |
 | `crewDayClients(): ClientOption[]` | `@rpc`. The `{ id, name }` of each customer of the jobs the current user's crew has today that are not canceled, and `[]` for a person in no crew. It takes no argument: the server reads the crew from the current user. The `my-day` page calls it to name the customer of a job that joins the day after the page loaded. Needs `Read`. | checks access |
 | `requestJob(input: JobRequest): Job` | `@rpc`. A customer asks for a visit: `{ propertyId, serviceId }` with the optional `preferredOn` and `note`. Makes a job with no day at the service's price and calls `onRequested`. One customer's requests are written one at a time. Needs `Request`, asked twice. | checks access |
 | `saveProperty(input: NewProperty): Property`, `archiveProperty(id): Property` | `@rpc`. A `NewProperty` is `{ clientId, name: "Home", addressLine1 }` with the optional `id`, `addressLine2`, `city`, `region`, `postalCode`, `country`, `accessNote` and `status`. Needs `ManageProperties`. | checks access |
@@ -267,7 +267,7 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 | `findJob(id): JobRow`, `findProperty`, `findService`, `findCrew`, `findPlan` | One row, or a `NotFoundError`. | no access check: authorize before calling |
 | `listJobs(filter?: JobFilter): JobRow[]`, `listJobsPage(filter, page, pageSize)` | Jobs with `propertyName`, `addressLine1`, `city`, `serviceName` and `crewName`, the jobs with no day first, then the latest day first. A `JobFilter` is any of `{ status, crewId, clientId, propertyId, planId, fromOn, toOn, uninvoiced }`. The second returns `{ rows, total }`. | no access check: authorize before calling |
 | `jobsOfClient(clientId, filter?): JobRow[]` | One customer's jobs in the order of `listJobs`, for the customer's page or a portal: 200 at most. `filter` is any of `{ fromOn, toOn, statuses, limit }`, with a `limit` from 1 to 200. | no access check: authorize before calling |
-| `listJobNotes(jobId): JobNote[]` | One job's notes. | no access check: authorize before calling |
+| `listJobNotes(jobId): JobNote[]` | One job's latest 100 notes, the oldest of them first. | no access check: authorize before calling |
 | `listProperties(filter?)`, `listPropertiesPage(search, clientIds, page, pageSize)`, `propertiesOfClient(clientId)` | Properties by name. The last returns the ones that take jobs. | no access check: authorize before calling |
 | `listServices(status?)`, `listCrews(status?)`, `crewOfUser(userId): Crew \| null` | The price list, the crews with their members, and the crew a person is in. | no access check: authorize before calling |
 | `listPlans(filter?, today?): PlanRow[]`, `listPlansPage(filter, page, pageSize, today?)` | Plans with the names of their property, service and crew and `nextOn`, the day of the next visit. | no access check: authorize before calling |
@@ -334,7 +334,9 @@ The `load` of `board` takes a third argument `{ today? }` and the `load` of
 `my-day` takes `{ day? }`, each a day for a test. The `load` of `job` takes
 `{ invoiceOfLine? }`, a function from the id of an invoice line to the id of
 its invoice, or null. The page calls it for an invoiced job and links the
-invoice with `links.invoice`.
+invoice with `links.invoice`. The page shows a job's latest 100 notes, the
+oldest of them first, and its data has `noteTotal`, the count of all the
+job's notes.
 
 `services` and `crews` show their forms to a person the hook allows
 `ManageServices` and `ManageCrews`.

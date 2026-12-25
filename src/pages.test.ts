@@ -1,8 +1,8 @@
-import { AuthError, ForbiddenError, NotFoundError, test, assert, equal, throws, uuidv7 } from "@elements/app";
+import { AuthError, ForbiddenError, NotFoundError, test, assert, equal, throws, db, uuidv7 } from "@elements/app";
 import { WorkJobsHooks } from "./configure";
 import { recordCrew } from "./crews";
 import { markInvoiced } from "./invoicing";
-import { crewDayClients, recordCancel, recordFinish, recordJob, recordNote, recordStart } from "./jobs";
+import { addJobNote, crewDayClients, listJobNotes, recordCancel, recordFinish, recordJob, recordNote, recordStart } from "./jobs";
 import { Crew, JobStatus, Property, Service, WorkJobsAction, addDays, formatDateTime, localDay } from "./models";
 import boardLoad from "./pages/board";
 import { Board, boardQuery } from "./pages/board/template";
@@ -485,6 +485,58 @@ test("pages", () => {
     const page = clean(new Job({ data: { ...data, notes }, links: LINKS }).toHtml());
 
     assert(page.includes("Ben Ortiz, Dec 24, 2026, 11:04 pm"), "the note's line has the local day");
+  });
+
+  test("the page of a job with 105 notes has the latest 100, the oldest of them first, and how many there are", () => {
+    asOffice({ users: () => [ADA, BEN] });
+
+    const made = work();
+
+    // Each note is a minute after the one before, written in another order.
+    for (let n = 105; n >= 1; n -= 1) {
+      const note = recordNote(made.northJob, BEN.id, `Note ${n}`);
+
+      db.query`
+        update workJobs.jobNotes
+        set createdAt = timestamptz '2034-03-01 08:00:00+00' + ${n} * interval '1 minute'
+        where id = ${note.id}
+      `;
+    }
+
+    const latest = Array.from({ length: 100 }, (each, at) => `Note ${at + 6}`);
+    const data = jobLoad(request({ id: made.northJob }), RESPONSE);
+
+    equal([data.notes.length, data.noteTotal], [100, 105]);
+    equal(data.notes.map((note) => note.body), latest);
+    equal(listJobNotes(made.northJob).map((note) => note.body), latest);
+
+    const page = clean(new Job({ data, links: LINKS }).toHtml());
+
+    assert(page.includes("The latest 100 of 105 notes."), "the page says how many it shows");
+    assert(page.includes("Note 105") && !page.includes("Note 5<"), "the newest note and not the sixth from the oldest");
+
+    // A job with few notes says nothing about how many.
+    recordNote(made.southJob, BEN.id, "Only one.");
+
+    const few = jobLoad(request({ id: made.southJob }), RESPONSE);
+
+    equal([few.notes.length, few.noteTotal], [1, 1]);
+    assert(!clean(new Job({ data: few, links: LINKS }).toHtml()).includes("The latest"), "no line for a job with few notes");
+  });
+
+  test("a note on a canceled job is refused and nothing is written", () => {
+    asOffice({ users: () => [ADA, BEN] });
+
+    const made = work();
+
+    equal(addJobNote(made.northJob, "Before the cancel.").body, "Before the cancel.");
+    recordCancel(made.northJob);
+
+    const refused = throws(() => addJobNote(made.northJob, "After the cancel."));
+
+    assert(refused instanceof ForbiddenError, `got ${refused}`);
+    assert(!String(refused.message).includes("refused"), "the package refuses it, not the hook");
+    equal(listJobNotes(made.northJob).map((note) => note.body), ["Before the cancel."]);
   });
 
   test("the page of a job a crew member may work has Start, and of another crew's job has none", () => {
