@@ -793,6 +793,15 @@ export function formatTime(at: Date | string): string {
   return formatMinute(instant.getHours() * 60 + instant.getMinutes());
 }
 
+/** The day and the time of an instant where the code runs: "Dec 21, 2026, 2:15 pm". */
+export function formatDateTime(at: Date | string): string {
+  const instant = new Date(at);
+
+  // The day comes from the same clock as the time. The day in GMT is the
+  // next day for an evening west of it.
+  return `${formatDate(localDay(instant))}, ${formatTime(instant)}`;
+}
+
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 /** The name of a day of the week, where 1 is "Monday" and 7 is "Sunday". */

@@ -23,7 +23,7 @@ import {
   JobStatus,
   crewName,
   formatCents,
-  formatDate,
+  formatDateTime,
   formatDay,
   formatDuration,
   formatTime,
@@ -291,8 +291,7 @@ function onNote(data: JobData, ui: JobUi): void {
 
 /* Who wrote a note and when: "Ada Park, Dec 21, 2:15 pm". */
 function noteLine(note: JobNoteRow): string {
-  const at = new Date(note.createdAt);
-  const when = `${formatDate(at.toISOString().slice(0, 10))}, ${formatTime(at)}`;
+  const when = formatDateTime(note.createdAt);
 
   return note.author === "" ? when : `${note.author}, ${when}`;
 }

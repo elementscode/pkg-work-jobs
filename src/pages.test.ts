@@ -3,7 +3,7 @@ import { WorkJobsHooks } from "./configure";
 import { recordCrew } from "./crews";
 import { markInvoiced } from "./invoicing";
 import { recordFinish, recordJob, recordNote, recordStart } from "./jobs";
-import { Crew, JobStatus, Property, Service, WorkJobsAction } from "./models";
+import { Crew, JobStatus, Property, Service, WorkJobsAction, formatDateTime } from "./models";
 import boardLoad from "./pages/board";
 import { Board, boardQuery } from "./pages/board/template";
 import crewsLoad from "./pages/crews";
@@ -367,6 +367,29 @@ test("pages", () => {
     assert(pricedPage.includes("$65.00"), "the price with Bill");
     assert(!pricedPage.includes("Save schedule") && !pricedPage.includes("Cancel job"), "and no button");
     assert(links(pricedPage).includes(`/x-board/${DAY}`), "the day links to the board");
+  });
+
+  test("a note written late in the evening is dated the day of the clock its time is read from", () => {
+    asOffice({ users: () => [ADA, BEN] });
+
+    const made = work();
+
+    recordNote(made.northJob, BEN.id, "Locked up.");
+
+    // The instant is built from local parts, so it is 11:04 pm on Dec 24
+    // in the time zone the test runs in, whatever the day is in GMT.
+    const late = new Date(2026, 11, 24, 23, 4);
+    const early = new Date(2026, 11, 24, 0, 30);
+
+    equal(formatDateTime(late), "Dec 24, 2026, 11:04 pm");
+    equal(formatDateTime(early), "Dec 24, 2026, 12:30 am");
+    equal(formatDateTime(late.toISOString()), "Dec 24, 2026, 11:04 pm");
+
+    const data = jobLoad(request({ id: made.northJob }), RESPONSE);
+    const notes = data.notes.map((note) => ({ ...note, createdAt: late }));
+    const page = clean(new Job({ data: { ...data, notes }, links: LINKS }).toHtml());
+
+    assert(page.includes("Ben Ortiz, Dec 24, 2026, 11:04 pm"), "the note's line has the local day");
   });
 
   test("the page of a job a crew member may work has Start, and of another crew's job has none", () => {
