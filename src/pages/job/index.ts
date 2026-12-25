@@ -34,7 +34,31 @@ import { withoutPrice } from "../../viewer";
  * the page says the job is invoiced and links nothing.
  */
 export interface JobOptions {
-  invoiceOfLine?: (invoiceLineId: string) => string | null;
+  invoiceOfLine?: (invoiceLineId: string) => string | null | Promise<string | null>;
+}
+
+/**
+ * The id of the invoice an invoice line is on, from the app's
+ * invoiceOfLine, or null with none. The app's function reads its invoices,
+ * so it may answer with a promise, and this function awaits it.
+ *
+ * @server
+ * @redirect to=invoiceOfAsync
+ */
+export function invoiceOf(options: JobOptions, invoiceLineId: string): string | null {
+  throw new Error("@elements/work-jobs: invoiceOf() is called through invoiceOfAsync().");
+}
+
+/** @server */
+export async function invoiceOfAsync(options: JobOptions, invoiceLineId: string): Promise<string | null> {
+  if (!options.invoiceOfLine) {
+    return null;
+  }
+
+  const invoiceId = await options.invoiceOfLine(invoiceLineId);
+
+  // Only the text of an id is an answer. Anything else links nothing.
+  return typeof invoiceId === "string" && invoiceId !== "" ? invoiceId : null;
 }
 
 /** A note of the job with its author's name, or "" when the app's users hook does not name them. */
@@ -152,8 +176,8 @@ export default function load(req: Request, res: Response, options: JobOptions = 
   const plan = job.planId === null ? null : storedPlan(job.planId);
   let invoiceId: string | null = null;
 
-  if (canBill && job.invoiceLineId !== null && options.invoiceOfLine) {
-    invoiceId = options.invoiceOfLine(job.invoiceLineId);
+  if (canBill && job.invoiceLineId !== null) {
+    invoiceId = invoiceOf(options, job.invoiceLineId);
   }
 
   return {

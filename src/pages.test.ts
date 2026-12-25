@@ -535,6 +535,23 @@ test("pages", () => {
     equal([named.invoiceId, asked], ["inv-7", [LINE_ONE]]);
     assert(links(clean(new Job({ data: named, links: LINKS }).toHtml())).includes("/x-invoice/inv-7"), "a link");
 
+    // An app's function that reads its invoices answers with a promise.
+    const later = jobLoad(request({ id: made.northJob }), RESPONSE, {
+      invoiceOfLine: async () => {
+        await Promise.resolve();
+
+        return "inv-8";
+      },
+    });
+
+    equal(later.invoiceId, "inv-8");
+    assert(links(clean(new Job({ data: later, links: LINKS }).toHtml())).includes("/x-invoice/inv-8"), "a link");
+
+    // An answer that is not the text of an id links nothing.
+    const none = jobLoad(request({ id: made.northJob }), RESPONSE, { invoiceOfLine: async () => null });
+
+    equal(none.invoiceId, null);
+
     const plain = jobLoad(request({ id: made.northJob }), RESPONSE);
 
     equal(plain.invoiceId, null);
