@@ -3,7 +3,7 @@ import { WorkJobsHooks } from "./configure";
 import { recordCrew } from "./crews";
 import { markInvoiced } from "./invoicing";
 import { recordFinish, recordJob, recordNote, recordStart } from "./jobs";
-import { Crew, JobStatus, Property, Service, WorkJobsAction, formatDateTime } from "./models";
+import { Crew, JobStatus, Property, Service, WorkJobsAction, clientName, formatDateTime } from "./models";
 import boardLoad from "./pages/board";
 import { Board, boardQuery } from "./pages/board/template";
 import crewsLoad from "./pages/crews";
@@ -240,7 +240,7 @@ test("pages", () => {
 
     equal([data.title, data.day, data.crewName, data.canWork], ["My Day", DAY, made.north.name, true]);
     equal(ids(data.jobs ?? []), [made.northJob]);
-    equal(data.clients.map((client) => client.id), [HARBOR.id]);
+    equal(data.clients.map((client) => client.id), [HARBOR.id, NORTHWIND.id]);
 
     // Nothing a browser sends names the crew or the day.
     const forged = request(
@@ -262,6 +262,32 @@ test("pages", () => {
 
     asCrewMember(made.other);
     equal(ids(myDayLoad(request(), RESPONSE, { day: DAY }).jobs ?? []), [made.southJob]);
+  });
+
+  test("a crew's day names the customer of a job the office gives the crew after the load", () => {
+    const made = (() => {
+      asOffice();
+
+      return work();
+    })();
+
+    asCrewMember(made.member);
+
+    const data = myDayLoad(request(), RESPONSE, { day: DAY });
+
+    equal(ids(data.jobs ?? []), [made.northJob]);
+
+    // The office gives the crew a job of a customer the day did not have.
+    recordJob({ id: made.southJob, crewId: made.north.id });
+
+    equal(clientName(data.clients, NORTHWIND.id), NORTHWIND.name);
+
+    // The card of that job, drawn with the customers of the first load.
+    const later = myDayLoad(request(), RESPONSE, { day: DAY });
+    const page = clean(new MyDay({ data: { ...later, clients: data.clients }, links: LINKS }).toHtml());
+
+    equal(ids(later.jobs ?? []), [made.northJob, made.southJob].sort());
+    assert(page.includes("9 Mill Lane") && page.includes(`${NORTHWIND.name} · Yard`), "the card names its customer");
   });
 
   test("a person in no crew sees an empty day, and nobody is refused", () => {
