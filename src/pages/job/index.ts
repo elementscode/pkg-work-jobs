@@ -8,7 +8,7 @@ import {
   workJobsOptions,
 } from "../../configure";
 import { countJobNotes, listJobNotes, storedJob } from "../../jobs";
-import { jobView } from "../../live";
+import { openJobView } from "../../live";
 import {
   CrewOption,
   JobChange,
@@ -84,6 +84,13 @@ export interface JobData {
    * canceled job is not in it.
    */
   live: LiveView<LiveJob>;
+
+  /**
+   * Whether the person reads the job only as a member of its crew. The
+   * live job then holds the job only while it is that crew's, and the page
+   * opens the jobs page when the job goes to another crew.
+   */
+  ownCrewOnly: boolean;
 
   /** The customer's name from the app's clients hook, or "". */
   clientName: string;
@@ -162,11 +169,11 @@ export interface JobLinks {
 export default function load(req: Request, res: Response, options: JobOptions = {}): JobData {
   requireUser();
 
-  // jobView checks the id, reads the stored job and asks the authorize
+  // openJobView checks the id, reads the stored job and asks the authorize
   // hook about it before anything else is read.
   // The route's id is not converted: a value that is not the text of an id
   // names no job.
-  const live = jobView(req.params?.id as string);
+  const opened = openJobView(req.params?.id as string);
   const job = storedJob(req.params?.id as string);
 
   if (job === null) {
@@ -188,7 +195,8 @@ export default function load(req: Request, res: Response, options: JobOptions = 
     currency: workJobsOptions().currency,
     today: localDay(new Date()),
     job: canBill ? job : withoutPrice(job),
-    live,
+    live: opened.view,
+    ownCrewOnly: opened.ownCrewOnly,
     clientName: clientName(clientOptions(), job.clientId),
     crews: crewOptions(),
     notes: listJobNotes(job.id).map((note) => ({ ...note, author: userName(users, note.userId) })),

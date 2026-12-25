@@ -234,6 +234,26 @@ export function crewDayView(day: string): LiveView<LiveJob> | null {
  * @server
  */
 export function jobView(id: string): LiveView<LiveJob> {
+  return openJobView(id).view;
+}
+
+/**
+ * The live view of one job, and whether it was opened on the job's crew
+ * because the caller reads the job only as a member of that crew.
+ */
+export interface OpenedJobView {
+  view: LiveView<LiveJob>;
+  ownCrewOnly: boolean;
+}
+
+/**
+ * Opens the live view of one job as jobView does, with the same checks,
+ * and says which of the two views it opened. The page of a job calls it,
+ * so the rule is decided once and the hook is asked twice for a page.
+ *
+ * @server
+ */
+export function openJobView(id: string): OpenedJobView {
   requireUser();
 
   const jobId = sentId(id, "job");
@@ -243,8 +263,8 @@ export function jobView(id: string): LiveView<LiveJob> {
   authorize(WorkJobsAction.Read, about);
 
   if (stored.crewId !== null && !allowed(WorkJobsAction.Read, { ...about, crewId: null })) {
-    return liveJobs.view({ id: stored.id, crewId: stored.crewId });
+    return { view: liveJobs.view({ id: stored.id, crewId: stored.crewId }), ownCrewOnly: true };
   }
 
-  return liveJobs.view({ id: stored.id });
+  return { view: liveJobs.view({ id: stored.id }), ownCrewOnly: false };
 }

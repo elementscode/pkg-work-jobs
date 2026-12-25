@@ -3,6 +3,7 @@ import { WorkJobsHooks } from "./configure";
 import { recordCrew } from "./crews";
 import { markInvoiced } from "./invoicing";
 import { addJobNote, crewDayClients, listJobNotes, recordCancel, recordFinish, recordJob, recordNote, recordStart } from "./jobs";
+import { liveJobs } from "./live";
 import { Crew, JobStatus, Property, Service, WorkJobsAction, addDays, formatDateTime, localDay } from "./models";
 import boardLoad from "./pages/board";
 import { Board, boardQuery } from "./pages/board/template";
@@ -555,6 +556,41 @@ test("pages", () => {
     equal(others.canWork, false);
     assert(clean(new Job({ data: own, links: LINKS }).toHtml()).includes("Start"), "Start on their own");
     assert(!clean(new Job({ data: others, links: LINKS }).toHtml()).includes("Start"), "none on another crew's");
+  });
+
+  test("the page of a job a person reads only as its crew's member says so in its data, and draws no Canceled when the job leaves the view", () => {
+    const made = (() => {
+      asOffice();
+
+      return work();
+    })();
+
+    const office = jobLoad(request({ id: made.northJob }), RESPONSE);
+
+    // A crew member who reads and works the jobs of their own crew and no other.
+    setUp({
+      currentUserId: () => made.member,
+      authorize: (action, about) => {
+        return (action === WorkJobsAction.Read || action === WorkJobsAction.Work)
+          && about.crewId !== null
+          && about.crewId === about.userCrewId;
+      },
+    });
+
+    const own = jobLoad(request({ id: made.northJob }), RESPONSE);
+
+    equal([own.ownCrewOnly, office.ownCrewOnly], [true, false]);
+    equal([own.live.partition, office.live.partition], [{ id: made.northJob, crewId: own.job.crewId }, { id: made.northJob }]);
+
+    // The job went to another crew: the crew member's view holds no row.
+    // The job was canceled: the office's view holds no row.
+    const empty = liveJobs.view({});
+    const left = clean(new Job({ data: { ...own, live: empty }, links: LINKS }).toHtml());
+    const canceled = clean(new Job({ data: { ...office, live: empty }, links: LINKS }).toHtml());
+
+    assert(!left.includes("Canceled"), "a job that left the crew is not drawn as canceled");
+    assert(!left.includes(">Start<"), "and has no Start");
+    assert(canceled.includes("Canceled"), "a job the office's view does not hold is canceled");
   });
 
   test("the page of an invoiced job links its invoice when the app names it", () => {

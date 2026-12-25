@@ -336,7 +336,9 @@ The `load` of `board` takes a third argument `{ today? }` and the `load` of
 its invoice, or null. The page calls it for an invoiced job and links the
 invoice with `links.invoice`. The page shows a job's latest 100 notes, the
 oldest of them first, and its data has `noteTotal`, the count of all the
-job's notes.
+job's notes. For a person who reads a job only as a member of its crew, the
+page's data has `ownCrewOnly: true`, and the page opens `links.jobs` when
+the job goes to another crew.
 
 `services` and `crews` show their forms to a person the hook allows
 `ManageServices` and `ManageCrews`.

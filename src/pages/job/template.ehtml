@@ -1,5 +1,6 @@
 import "./style.css";
 import type { JobData, JobLinks, JobNoteRow } from "./index";
+import { redirect } from "@elements/app";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -85,9 +86,27 @@ interface JobUi {
   notes: JobNoteRow[];
 }
 
-/* The job as it is now. A job the live view does not hold is drawn as
-   canceled: no view holds a canceled job. A crew member's view also stops
-   holding a job that went to another crew. */
+/* Whether the job went to another crew while a person who reads it only as
+   a member of its crew had the page open: that person's live view then
+   holds no row. The page opens the jobs page, because the person no longer
+   has this job. */
+function left(data: JobData): boolean {
+  if (!data.ownCrewOnly) {
+    return false;
+  }
+
+  for (const row of data.live) {
+    return false;
+  }
+
+  return true;
+}
+
+/* The job as it is now. A job the live view does not hold was canceled: no
+   view holds a canceled job. For a person who reads the job only as a
+   member of its crew, the view also stops holding a job that went to
+   another crew, and the job is drawn as it was read until the jobs page
+   opens. */
 function shown(data: JobData): Shown {
   for (const row of data.live) {
     return {
@@ -104,7 +123,7 @@ function shown(data: JobData): Shown {
   }
 
   return {
-    status: JobStatus.Canceled,
+    status: data.ownCrewOnly ? data.job.status : JobStatus.Canceled,
     scheduledOn: data.job.scheduledOn,
     startMinute: data.job.startMinute,
     endMinute: data.job.endMinute,
@@ -332,6 +351,8 @@ function noteLine(note: JobNoteRow): string {
   },
 )>
   <div class="work-jobs-job stack is-lg">
+    <span e:if={left(data)} hidden oninsert={() => redirect(links.jobs)}></span>
+
     <PageHeader title={data.title} backHref={links.jobs} backText="Jobs">
       <Badge slot="badge" variant={jobStatusVariant(shown(data).status)}>
         {jobStatusName(shown(data).status)}
@@ -350,7 +371,7 @@ function noteLine(note: JobNoteRow): string {
       </p>
 
       <Button
-        e:if={data.canWork && shown(data).status === JobStatus.Scheduled}
+        e:if={data.canWork && !left(data) && shown(data).status === JobStatus.Scheduled}
         slot="actions"
         variant="primary"
         loading={ui.working === "start"}
@@ -359,7 +380,7 @@ function noteLine(note: JobNoteRow): string {
         Start
       </Button>
       <Button
-        e:if={data.canWork && shown(data).status === JobStatus.InProgress}
+        e:if={data.canWork && !left(data) && shown(data).status === JobStatus.InProgress}
         slot="actions"
         variant="primary"
         loading={ui.working === "finish"}
