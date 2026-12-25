@@ -168,6 +168,12 @@ function canCancel(data: JobData): boolean {
   return data.canManage && status !== JobStatus.Done && status !== JobStatus.Canceled;
 }
 
+/* Whether the job can take a note. A canceled job takes none, and a job
+   that went to another crew is no longer this person's to work. */
+function canNote(data: JobData): boolean {
+  return data.canWork && !left(data) && shown(data).status !== JobStatus.Canceled;
+}
+
 function dayText(data: JobData): string {
   const day = shown(data).scheduledOn;
 
@@ -456,7 +462,7 @@ function noteLine(note: JobNoteRow): string {
               </li>
             </ul>
 
-            <form e:if={data.canWork} class="work-jobs-job-note-form" onsubmit={() => onNote(data, ui)}>
+            <form e:if={canNote(data)} class="work-jobs-job-note-form" onsubmit={() => onNote(data, ui)}>
               <Field label="Add a note" error={ui.noteError}>
                 <Textarea name="note" value={ui.note} rows={3} maxlength={4000} />
               </Field>

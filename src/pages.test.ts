@@ -540,6 +540,31 @@ test("pages", () => {
     equal(listJobNotes(made.northJob).map((note) => note.body), ["Before the cancel."]);
   });
 
+  test("the page of a canceled job draws no note form for a person with Work, and of a scheduled job draws it", () => {
+    asOffice({ users: () => [ADA, BEN] });
+
+    const made = work();
+    const noteForm = (page: string) => [page.includes("work-jobs-job-note-form"), page.includes(">Add note<")];
+
+    const open = jobLoad(request({ id: made.southJob }), RESPONSE);
+
+    equal([open.canWork, open.job.status], [true, JobStatus.Scheduled]);
+    equal(noteForm(clean(new Job({ data: open, links: LINKS }).toHtml())), [true, true]);
+
+    // The job is canceled while its page is open: the live view holds no row.
+    const gone = clean(new Job({ data: { ...open, live: liveJobs.view({}) }, links: LINKS }).toHtml());
+
+    equal(noteForm(gone), [false, false]);
+
+    // The job was canceled before its page was read.
+    recordCancel(made.northJob);
+
+    const canceled = jobLoad(request({ id: made.northJob }), RESPONSE);
+
+    equal([canceled.canWork, canceled.job.status], [true, JobStatus.Canceled]);
+    equal(noteForm(clean(new Job({ data: canceled, links: LINKS }).toHtml())), [false, false]);
+  });
+
   test("the page of a job a crew member may work has Start, and of another crew's job has none", () => {
     const made = (() => {
       asOffice();
