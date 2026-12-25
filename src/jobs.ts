@@ -1060,10 +1060,22 @@ export function crewDayClients(): ClientOption[] {
     .map((client) => ({ id: client.id, name: client.name }));
 }
 
+/* Makes the transaction the only one that adds a request of this client
+   until it ends. The lock is a Postgres advisory lock on the package's
+   name and the client's id, so it meets no other package's lock. */
+function lockRequests(clientId: string): void {
+  db.query`
+    select pg_advisory_xact_lock(hashtextextended(${`workJobs.requests:${clientId}`}, 0))
+  `;
+}
+
 /**
  * Asks for a visit at a property, as a customer does. It needs a signed-in
  * user and the Request action, asked about the stored property and its
- * client, so an app allows it for the customer's own properties only. It
+ * client, so an app allows it for the customer's own properties only. The
+ * hook is asked twice: before the transaction, and again inside it once
+ * the transaction holds the lock of the customer's requests, so a hook
+ * that counts a customer's requests is not passed by two calls at once. It
  * makes an unscheduled job with the source `request` at the service's
  * price. preferredOn is stored as the day the customer would like and
  * gives the job no day. The note is stored as a note of the job by the
@@ -1089,16 +1101,25 @@ export function requestJob(input: JobRequest): Job {
     throw new ValidationError("Choose a property of this customer.");
   }
 
-  authorize(WorkJobsAction.Request, {
+  const about: About = {
     clientId: property.clientId,
     propertyId: property.id,
     change,
-  });
+  };
+
+  authorize(WorkJobsAction.Request, about);
 
   const preferredOn = optionalDay(input.preferredOn, "The preferred day") ?? null;
   const note = typed(input.note) === null ? null : checkedNote(input.note);
 
   return db.tx(() => {
+    // The requests of one customer are written one after the other, and
+    // the hook is asked again once this one has its turn. A hook that
+    // counts the customer's requests then counts every request that was
+    // written before this one.
+    lockRequests(property.clientId);
+    authorize(WorkJobsAction.Request, about);
+
     const job = addJob({
       propertyId: property.id,
       serviceId,

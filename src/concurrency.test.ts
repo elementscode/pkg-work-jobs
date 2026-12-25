@@ -6,11 +6,11 @@
  *
  * @test tx=false
  */
-import { ValidationError, test, assert, equal, db } from "@elements/app";
-import { findJob, finishJob, listJobNotes, listJobs, recordJob, recordSchedule, scheduleJob, startJob } from "./jobs";
-import { Job, JobStatus } from "./models";
+import { ForbiddenError, ValidationError, test, assert, equal, db } from "@elements/app";
+import { findJob, finishJob, listJobNotes, listJobs, recordJob, recordSchedule, requestJob, scheduleJob, startJob } from "./jobs";
+import { Job, JobSource, JobStatus, WorkJobsAction, WorkJobsRequest } from "./models";
 import { findPlan, generateJobs, recordPlan } from "./plans";
-import { Ground, crew, ground, setUp } from "./test-data";
+import { Ground, crew, ground, person, property, service, setUp } from "./test-data";
 
 /* Days no other test file uses. 2032-06-07 is a Monday. */
 const DAY = "2032-06-07";
@@ -60,6 +60,42 @@ function cleanUp(made: Ground, crewIds: string[] = []): void {
     delete from workJobs.crews
     where id = any(${[made.crew.id, ...crewIds]}::uuid[])
   `;
+}
+
+/* A promise a test opens when it is ready to go on. */
+interface Gate {
+  open: () => void;
+  opened: Promise<void>;
+}
+
+function gate(): Gate {
+  let open: () => void = () => undefined;
+
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  return { open, opened };
+}
+
+/* An app's authorize hook that allows a customer to ask for a visit only
+   while fewer than three of that customer's requests wait for a day, and
+   allows every other action. It counts the requests when it is asked. */
+async function upToThreeRequests(action: WorkJobsAction, about: WorkJobsRequest): Promise<boolean> {
+  if (action !== WorkJobsAction.Request) {
+    return true;
+  }
+
+  const waiting = await db.queryAsync<{ open: number }>`
+    select count(*)::int as open
+    from workJobs.jobs j
+    where
+      j.clientId = ${about.clientId}
+      and j.source = ${JobSource.Request}
+      and j.status = ${JobStatus.Unscheduled}
+  `;
+
+  return waiting.firstOrThrow().open < 3;
 }
 
 /* A committed job of a ground's crew on the day. */
@@ -182,6 +218,82 @@ test("two people on one job", () => {
       }
     } finally {
       cleanUp(made);
+    }
+  });
+
+  test("eight requests of one customer at once, under a hook that allows three open requests, store three and refuse five", async () => {
+    const asker = { id: person(), name: "Asks Often" };
+
+    setUp({ clients: () => [asker], authorize: upToThreeRequests });
+
+    const made = { property: property(asker.id), service: service(), crew: crew() };
+    const fresh = { propertyId: made.property.id, serviceId: made.service.id };
+
+    try {
+      const calls = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => attempt(() => requestJob({ ...fresh, note: `Request ${n}` })));
+      const outcomes = await Promise.all(calls);
+      const stored = listJobs({ clientId: asker.id });
+
+      equal(stored.length, 3, "three requests are stored");
+      equal(outcomes.filter((outcome) => outcome.error === null).length, 3);
+      equal(outcomes.filter((outcome) => outcome.error instanceof ForbiddenError).length, 5);
+      equal(stored.map((each) => [each.source, each.status]), [1, 2, 3].map(() => [JobSource.Request, JobStatus.Unscheduled]));
+      equal(stored.map((each) => listJobNotes(each.id).length), [1, 1, 1], "each stored request has its note and no refused one left a note");
+    } finally {
+      cleanUp(made);
+    }
+  });
+
+  test("a request waits for the lock of its own customer's requests, and another customer's request does not", async () => {
+    const asker = { id: person(), name: "Asks Often" };
+    const other = { id: person(), name: "Asks Once" };
+
+    setUp({ clients: () => [asker, other] });
+
+    const made = { property: property(asker.id), service: service(), crew: crew() };
+    const theirs = { property: property(other.id), service: service(), crew: crew() };
+    const held = gate();
+    const release = gate();
+
+    // The test holds the lock of the first customer's requests, as a
+    // request of that customer does until its transaction ends.
+    const holder = db.txAsync(async () => {
+      db.query`
+        select pg_advisory_xact_lock(hashtextextended(${`workJobs.requests:${asker.id}`}, 0))
+      `;
+
+      held.open();
+      await release.opened;
+    });
+
+    try {
+      await held.opened;
+
+      let landed = false;
+
+      const waiting = attempt(() => requestJob({ propertyId: made.property.id, serviceId: made.service.id })).then((outcome) => {
+        landed = true;
+
+        return outcome;
+      });
+
+      // The other customer's request is written while the lock is held.
+      const apart = await attempt(() => requestJob({ propertyId: theirs.property.id, serviceId: theirs.service.id }));
+
+      equal(apart.error, null);
+      equal(listJobs({ clientId: other.id }).length, 1);
+      equal([landed, listJobs({ clientId: asker.id }).length], [false, 0], "the first customer's request waits");
+
+      release.open();
+      await holder;
+
+      equal((await waiting).error, null);
+      equal([landed, listJobs({ clientId: asker.id }).length], [true, 1]);
+    } finally {
+      release.open();
+      await holder;
+      cleanUp(made);
+      cleanUp(theirs);
     }
   });
 

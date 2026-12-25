@@ -180,6 +180,10 @@ case WorkJobsAction.Request: {
 }
 ```
 
+`requestJob` asks `Request` a second time inside its transaction, after it
+takes a lock on the customer's requests, so a hook that counts a customer's
+open requests counts every request written before this one.
+
 `createInvoice` makes the invoice of a customer's finished jobs. This one
 makes a draft with `@elements/accounting-invoices`. The app passes it as
 `createInvoice: invoiceJobs`.
@@ -252,7 +256,7 @@ as `"2026-06-01"`, and an id is a UUID. Every `@rpc` function and every
 | `startJob(id): Job`, `finishJob(id, note?): Job` | `@rpc`. A scheduled job with a crew becomes `inProgress`, then `done`. Two people who press Start at once write once. `finishJob` calls `onFinished`. Needs `Work`. | checks access |
 | `addJobNote(jobId, body): JobNote` | `@rpc`. Adds a note of 1 to 4000 characters by the current user. Needs `Work`. | checks access |
 | `crewDayClients(): ClientOption[]` | `@rpc`. The `{ id, name }` of each customer of the jobs the current user's crew has today that are not canceled, and `[]` for a person in no crew. It takes no argument: the server reads the crew from the current user. The `my-day` page calls it to name the customer of a job that joins the day after the page loaded. Needs `Read`. | checks access |
-| `requestJob(input: JobRequest): Job` | `@rpc`. A customer asks for a visit: `{ propertyId, serviceId }` with the optional `preferredOn` and `note`. Makes a job with no day at the service's price and calls `onRequested`. Needs `Request`. | checks access |
+| `requestJob(input: JobRequest): Job` | `@rpc`. A customer asks for a visit: `{ propertyId, serviceId }` with the optional `preferredOn` and `note`. Makes a job with no day at the service's price and calls `onRequested`. One customer's requests are written one at a time. Needs `Request`, asked twice. | checks access |
 | `saveProperty(input: NewProperty): Property`, `archiveProperty(id): Property` | `@rpc`. A `NewProperty` is `{ clientId, name: "Home", addressLine1 }` with the optional `id`, `addressLine2`, `city`, `region`, `postalCode`, `country`, `accessNote` and `status`. Needs `ManageProperties`. | checks access |
 | `saveService(input: NewService): Service`, `archiveService(id): Service` | `@rpc`. A `NewService` is `{ name, durationMinutes }` with the optional `id`, `description`, `priceCents` and `status`. Needs `ManageServices`, and `Bill` for a `priceCents`. | checks access |
 | `saveCrew(input: NewCrew): Crew`, `setCrewMembers(crewId, userIds, leadUserId?): Crew` | `@rpc`. A person is in one crew. Needs `ManageCrews`. | checks access |
@@ -352,7 +356,7 @@ section is `workJobs: { currency: "USD" }`, passed as `config.workJobs`.
 | `ManageJobs` | `saveJob` and `cancelJob`. |
 | `Schedule` | `scheduleJob`, and an `update` through a live view, which a drop on the board makes. |
 | `Work` | `startJob`, `finishJob` and `addJobNote`. |
-| `Request` | `requestJob`. |
+| `Request` | `requestJob`, before its transaction and again inside it. |
 | `ManageProperties` | `saveProperty` and `archiveProperty`. |
 | `ManageServices` | `saveService` and `archiveService`. |
 | `ManageCrews` | `saveCrew` and `setCrewMembers`. |
