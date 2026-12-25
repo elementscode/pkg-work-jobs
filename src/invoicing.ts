@@ -77,6 +77,48 @@ export function uninvoicedLines(clientId: string, throughOn?: string): Uninvoice
 }
 
 /**
+ * Every client's finished jobs that no invoice has billed, as the lines of
+ * an invoice, by the client's id: for each client the lines uninvoicedLines
+ * gives, read with one query.
+ *
+ * @server
+ */
+export function uninvoicedLinesByClient(): Map<string, UninvoicedLine[]> {
+  const rows = db.query<UninvoicedLine & { clientId: string }>`
+    select
+      j.clientId,
+      j.id as jobId,
+      j.number::float8 as number,
+      s.name as serviceName,
+      p.name as propertyName,
+      p.addressLine1,
+      j.scheduledOn::text as scheduledOn,
+      j.finishedAt,
+      j.priceCents::float8 as amountCents
+    from workJobs.jobs j
+    join workJobs.properties p on p.id = j.propertyId
+    join workJobs.services s on s.id = j.serviceId
+    where
+      j.status = ${JobStatus.Done}
+      and j.invoiceLineId is null
+    order by
+      j.scheduledOn,
+      j.number,
+      j.id
+  `.all();
+
+  const lines = new Map<string, UninvoicedLine[]>();
+
+  for (const row of rows) {
+    const { clientId, ...line } = row;
+
+    lines.set(clientId, (lines.get(clientId) ?? []).concat([line]));
+  }
+
+  return lines;
+}
+
+/**
  * Every client's finished jobs that no invoice has billed, added up: their
  * amount, how many they are and how many clients they are for. olderThanOn
  * keeps the jobs before a day.

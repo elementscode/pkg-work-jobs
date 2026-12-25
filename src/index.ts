@@ -11,6 +11,7 @@ export {
   archiveProperty,
   findProperty,
   listProperties,
+  listPropertiesPage,
   propertiesOfClient,
   recordProperty,
   saveProperty,
@@ -45,6 +46,7 @@ export {
   findPlan,
   generateJobs,
   listPlans,
+  listPlansPage,
   recordPlan,
   recordPlanStatus,
   savePlan,
@@ -56,6 +58,7 @@ export {
   releaseInvoiced,
   uninvoicedByClient,
   uninvoicedLines,
+  uninvoicedLinesByClient,
   uninvoicedTotals,
 } from "./invoicing";
 export { GenerateJobsJob, scheduleGenerateJobs } from "./jobs/generate-jobs";

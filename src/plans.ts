@@ -17,6 +17,7 @@ import {
   JobSource,
   JobStatus,
   NewPlan,
+  Paged,
   Plan,
   PlanRow,
   PlanStatus,
@@ -33,7 +34,7 @@ import { storedProperty } from "./properties";
 import { named, priced, sentId } from "./viewer";
 
 /* Which plans a list holds. */
-interface PlanFilter {
+export interface PlanFilter {
   propertyId?: string;
   status?: PlanStatus;
 }
@@ -49,6 +50,42 @@ export function listPlans(
   filter: PlanFilter = {},
   today: string = localDay(new Date()),
 ): PlanRow[] {
+  return db.query<PlanRow>(selectPlans(planFilter(filter), today)).all();
+}
+
+/**
+ * One page of the plans that pass a filter, in the order listPlans gives
+ * them, and how many plans pass the filter. page counts from 1.
+ *
+ * @server
+ */
+export function listPlansPage(
+  filter: PlanFilter,
+  page: number,
+  pageSize: number,
+  today: string = localDay(new Date()),
+): Paged<PlanRow> {
+  const where = planFilter(filter);
+
+  const counted = db.query<{ total: number }>`
+    select count(*)::int as total
+    from workJobs.plans pl
+    where ${where}
+  `.firstOrThrow();
+
+  const tail = sql`
+    limit ${pageSize}::int
+    offset ${(page - 1) * pageSize}::int
+  `;
+
+  return {
+    rows: db.query<PlanRow>(selectPlans(where, today, tail)).all(),
+    total: counted.total,
+  };
+}
+
+/* The where clause of a plan filter. */
+function planFilter(filter: PlanFilter): Sql {
   const filters: Sql[] = [sql`true`];
 
   if (filter.propertyId !== undefined) {
@@ -59,7 +96,13 @@ export function listPlans(
     filters.push(sql`pl.status = ${filter.status}`);
   }
 
-  return db.query<PlanRow>`
+  return sql.join(filters, sql` and `);
+}
+
+/* The plans a where clause keeps, each with the names a list shows and the
+   day of its next visit from `today` on. tail is a limit. */
+function selectPlans(where: Sql, today: string, tail: Sql = sql``): Sql {
+  return sql`
     select
       ${planColumns()},
       p.name as propertyName,
@@ -78,12 +121,13 @@ export function listPlans(
     join workJobs.properties p on p.id = pl.propertyId
     join workJobs.services s on s.id = pl.serviceId
     left join workJobs.crews c on c.id = pl.crewId
-    where ${sql.join(filters, sql` and `)}
+    where ${where}
     order by
       lower(p.name),
       pl.createdAt,
       pl.id
-  `.all();
+    ${tail}
+  `;
 }
 
 /**

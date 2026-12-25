@@ -609,3 +609,332 @@ export function planDays(
 
   return days;
 }
+
+/** A crew as a page names it. */
+export interface CrewOption {
+  id: string;
+  name: string;
+  status: CrewStatus;
+}
+
+/** A service as a form offers it. priceCents is null for a reader without the Bill action. */
+export interface ServiceOption {
+  id: string;
+  name: string;
+  priceCents: number | null;
+}
+
+/** A property as a form offers it. */
+export interface PropertyOption {
+  id: string;
+  clientId: string;
+  name: string;
+  addressLine1: string;
+}
+
+/**
+ * A visit as `<JobList>` draws it: a row of `jobsOfClient`, `listJobs` or
+ * `findJob` has every field. priceCents is drawn only when the list is told
+ * to show prices.
+ */
+export type ListedJob = Pick<
+  JobRow,
+  | "id"
+  | "number"
+  | "status"
+  | "scheduledOn"
+  | "startMinute"
+  | "endMinute"
+  | "propertyName"
+  | "addressLine1"
+  | "serviceName"
+  | "priceCents"
+>;
+
+/**
+ * The addresses `<JobList>` links to. The page that shows the list passes
+ * them as `links`.
+ */
+export interface JobListLinks {
+  /**
+   * The page of one job. null when the reader has no such page, as a
+   * customer in a portal, and a visit is then text with no link.
+   */
+  job: ((id: string) => string) | null;
+}
+
+/** The page a query string names, counted from 1. Text that is no page is 1. */
+export function pageNumber(value: unknown): number {
+  const given = typeof value === "string" && value.length <= 9 ? Math.trunc(Number(value)) : 1;
+
+  return Number.isSafeInteger(given) && given >= 1 ? given : 1;
+}
+
+/** The number of the last page of a list of total rows, at least 1. */
+export function lastPage(total: number, pageSize: number): number {
+  return Math.max(Math.ceil(total / pageSize), 1);
+}
+
+/**
+ * The query string of a list with its filters and its page, as a link
+ * relative to the page it is on: `?crew=...&page=2`. An empty filter and
+ * page 1 are left out, so the first page with no filter is `?`, which a
+ * browser reads as the page's own address with no query.
+ */
+export function listQuery(filters: Record<string, string>, page: number = 1): string {
+  const query: string[] = [];
+
+  for (const [name, value] of Object.entries(filters)) {
+    if (value !== "") {
+      query.push(`${name}=${encodeURIComponent(value)}`);
+    }
+  }
+
+  if (page > 1) {
+    query.push(`page=${page}`);
+  }
+
+  return `?${query.join("&")}`;
+}
+
+/** A time of day from minutes after midnight: 480 is "8:00 am" and 810 is "1:30 pm". */
+export function formatMinute(minute: number): string {
+  const hour = Math.floor(minute / 60) % 24;
+  const past = String(minute % 60).padStart(2, "0");
+
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${past} ${hour < 12 ? "am" : "pm"}`;
+}
+
+/**
+ * A time window: "8:00 am to 10:00 am". A job with no window is done at any
+ * time of its day, and its window is "Any time".
+ */
+export function formatWindow(startMinute: number | null, endMinute: number | null): string {
+  if (startMinute === null || endMinute === null) {
+    return "Any time";
+  }
+
+  return `${formatMinute(startMinute)} to ${formatMinute(endMinute)}`;
+}
+
+/** Minutes after midnight as a time field holds them: 480 is "08:00". None is "". */
+export function timeText(minute: number | null): string {
+  if (minute === null) {
+    return "";
+  }
+
+  const hour = String(Math.floor(minute / 60)).padStart(2, "0");
+
+  return `${hour}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+/** The minutes after midnight of a time field's text, "08:00", or null for text that is no time. */
+export function minuteOf(text: string): number | null {
+  if (text.length !== 5 || text[2] !== ":") {
+    return null;
+  }
+
+  const hour = Number(text.slice(0, 2));
+  const past = Number(text.slice(3));
+
+  if (!Number.isInteger(hour) || !Number.isInteger(past) || hour > 23 || past > 59) {
+    return null;
+  }
+
+  return hour * 60 + past;
+}
+
+/** How long a visit takes: 45 is "45 min", 60 is "1 h" and 90 is "1 h 30 min". */
+export function formatDuration(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+
+  if (hours === 0) {
+    return `${rest} min`;
+  }
+
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/** A day for a person to read: "Mon, Dec 21". */
+export function formatDay(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** A day written out, for a page's heading: "Monday, December 21". */
+export function formatLongDay(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** A day with its year: "Dec 21, 2026". */
+export function formatDate(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** The time of an instant where the code runs: "2:15 pm". */
+export function formatTime(at: Date | string): string {
+  const instant = new Date(at);
+
+  return formatMinute(instant.getHours() * 60 + instant.getMinutes());
+}
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** The name of a day of the week, where 1 is "Monday" and 7 is "Sunday". */
+export function weekdayName(weekday: number): string {
+  return WEEKDAYS[weekday - 1] ?? "";
+}
+
+/** How often a plan's visit repeats: "Every week on Monday", "Every 2 weeks on Thursday". */
+export function planRhythm(plan: Pick<Plan, "everyWeeks" | "weekday">): string {
+  const every = plan.everyWeeks === 1 ? "Every week" : `Every ${plan.everyWeeks} weeks`;
+
+  return `${every} on ${weekdayName(plan.weekday)}`;
+}
+
+/** Whole cents as money: "$1,234.50". */
+export function formatCents(cents: number, currency: string): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
+}
+
+/**
+ * The whole cents a person typed as an amount: "150" and "150.00" are both
+ * 15000. It is null for text that is not an amount of zero or more.
+ */
+export function parseDollars(text: string): number | null {
+  const typed = text.trim().replace(",", "");
+  const amount = typed.startsWith("$") ? typed.slice(1) : typed;
+
+  if (amount === "" || amount.length > 12 || !/^\d+(\.\d{1,2})?$/.test(amount)) {
+    return null;
+  }
+
+  return Math.round(Number(amount) * 100);
+}
+
+/** Whole cents as a field shows them: 15000 is "150", 15050 is "150.50". None is "". */
+export function dollarsText(cents: number | null): string {
+  if (cents === null) {
+    return "";
+  }
+
+  return cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+}
+
+/** What a job's number is called on a page: "Job 1042". */
+export function jobName(number: number): string {
+  return `Job ${number}`;
+}
+
+/** What a job status is called on a page. */
+export function jobStatusName(status: JobStatus): string {
+  switch (status) {
+    case JobStatus.Unscheduled:
+      return "Not scheduled";
+
+    case JobStatus.Scheduled:
+      return "Scheduled";
+
+    case JobStatus.InProgress:
+      return "In progress";
+
+    case JobStatus.Done:
+      return "Done";
+
+    default:
+      return "Canceled";
+  }
+}
+
+/** The Badge variant a job status is drawn with. */
+export function jobStatusVariant(status: JobStatus): "neutral" | "info" | "success" | "outline" {
+  switch (status) {
+    case JobStatus.InProgress:
+      return "info";
+
+    case JobStatus.Done:
+      return "success";
+
+    case JobStatus.Canceled:
+      return "outline";
+
+    default:
+      return "neutral";
+  }
+}
+
+/** What a plan status is called on a page. */
+export function planStatusName(status: PlanStatus): string {
+  switch (status) {
+    case PlanStatus.Active:
+      return "Active";
+
+    case PlanStatus.Paused:
+      return "Paused";
+
+    default:
+      return "Ended";
+  }
+}
+
+/** A client's name, or "" when the app's clients hook does not name it. */
+export function clientName(clients: ClientOption[], clientId: string): string {
+  return clients.find((each) => each.id === clientId)?.name ?? "";
+}
+
+/** A person's name, or "" when the app's users hook does not name them. */
+export function userName(users: UserOption[], userId: string): string {
+  return users.find((each) => each.id === userId)?.name ?? "";
+}
+
+/** A crew's name, or "" for no crew and for a crew the page does not name. */
+export function crewName(crews: CrewOption[], crewId: string | null): string {
+  return crews.find((each) => each.id === crewId)?.name ?? "";
+}
+
+/** The parts of an address after its street lines on one line: "Riverbend, OR 97030". */
+export function placeLine(place: {
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+}): string {
+  const end = [place.region, place.postalCode].filter((part) => part !== null).join(" ");
+
+  return [place.city, end].filter((part) => part !== null && part !== "").join(", ");
+}
+
+/**
+ * The boardRank of a card dropped between two cards of a column. before is
+ * the rank of the card over it and after the rank of the card under it,
+ * each null at an end of the column.
+ */
+export function rankBetween(before: number | null, after: number | null): number {
+  if (before === null && after === null) {
+    return 1;
+  }
+
+  if (before === null) {
+    return (after as number) - 1;
+  }
+
+  if (after === null) {
+    return before + 1;
+  }
+
+  return (before + after) / 2;
+}

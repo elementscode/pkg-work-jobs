@@ -10,7 +10,14 @@ import {
 } from "./checks";
 import { propertyColumns } from "./columns";
 import { authorize, clientOptions, hasClients, requireUser } from "./configure";
-import { NewProperty, Property, PropertyFilter, PropertyStatus, WorkJobsAction } from "./models";
+import {
+  NewProperty,
+  Paged,
+  Property,
+  PropertyFilter,
+  PropertyStatus,
+  WorkJobsAction,
+} from "./models";
 import { named, sentId } from "./viewer";
 
 /* The where clause of a property filter. */
@@ -42,6 +49,58 @@ export function listProperties(filter: PropertyFilter = {}): Property[] {
       lower(p.name),
       p.id
   `.all();
+}
+
+/* The most characters of a search of properties. A longer search is cut. */
+const SEARCH_LIMIT = 100;
+
+/**
+ * One page of the properties a search finds, by name, and how many it
+ * finds. The search is text of the property's name, its street or its
+ * city, without regard to case, and empty text finds every property.
+ * clientIds are the clients whose own name matched the search, from the
+ * app's clients hook: their properties are found too. page counts from 1.
+ *
+ * @server
+ */
+export function listPropertiesPage(
+  search: string,
+  clientIds: string[],
+  page: number,
+  pageSize: number,
+): Paged<Property> {
+  const text = search.trim().slice(0, SEARCH_LIMIT);
+  const owners = clientIds.filter(isId);
+
+  const where = text === "" ? sql`true` : sql`
+    (
+      position(
+        lower(${text})
+        in lower(p.name || ' ' || p.addressLine1 || ' ' || coalesce(p.city, ''))
+      ) > 0
+      or p.clientId = any(${owners}::uuid[])
+    )
+  `;
+
+  const counted = db.query<{ total: number }>`
+    select count(*)::int as total
+    from workJobs.properties p
+    where ${where}
+  `.firstOrThrow();
+
+  const rows = db.query<Property>`
+    select ${propertyColumns()}
+    from workJobs.properties p
+    where ${where}
+    order by
+      lower(p.name),
+      lower(p.addressLine1),
+      p.id
+    limit ${pageSize}::int
+    offset ${(page - 1) * pageSize}::int
+  `.all();
+
+  return { rows, total: counted.total };
 }
 
 /**
