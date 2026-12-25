@@ -369,7 +369,8 @@ section is `workJobs: { currency: "USD" }`, passed as `config.workJobs`.
 
 For a person without `Bill`, each `load` and each `@rpc` function returns a
 null `priceCents` on services, plans and jobs. A new job or plan they add
-takes its service's price. A `LiveJob` has no price for anyone.
+takes its service's price, and the form that changes a plan shows them the
+plan's service disabled. A `LiveJob` has no price for anyone.
 
 ## Tables
 

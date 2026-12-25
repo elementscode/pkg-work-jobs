@@ -132,13 +132,26 @@ function serviceChoices(data: PropertyData, form: PlanForm): Choice[] {
     data.services.map((service) => ({ value: service.id, label: service.name })),
   );
 
-  const own = data.plans.find((plan) => plan.id === form.id);
+  const own = storedPlan(data, form);
 
-  if (own && !data.services.some((service) => service.id === own.serviceId)) {
+  if (own &&!data.services.some((service) => service.id === own.serviceId)) {
     choices.push({ value: own.serviceId, label: own.serviceName });
   }
 
   return choices;
+}
+
+/* The stored plan the form changes, or undefined for a plan being added. */
+function storedPlan(data: PropertyData, form: PlanForm): PlanRow | undefined {
+  return data.plans.find((plan) => plan.id === form.id);
+}
+
+/* Whether the form shows the plan's service and takes no other. A change of
+   a stored plan's service brings the new service's price, so the server
+   takes it only from a person with the Bill action. A plan being added
+   takes any service from anyone who may add one. */
+function serviceFixed(data: PropertyData, form: PlanForm): boolean {
+  return !data.canBill && storedPlan(data, form) !== undefined;
 }
 
 /* The crews a plan can have: the ones in use, and the plan's own. */
@@ -189,6 +202,9 @@ function message(err: unknown, fallback: string): string {
    the visits of the next 8 weeks. */
 function onSavePlan(data: PropertyData, form: PlanForm): void {
   const everyWeeks = Number(form.everyWeeks);
+
+  // The plan whose service is sent as it is stored, whatever the form holds.
+  const kept = serviceFixed(data, form) ? storedPlan(data, form) : undefined;
   let priceCents: number | undefined = undefined;
 
   refuse(form, "", "");
@@ -235,7 +251,7 @@ function onSavePlan(data: PropertyData, form: PlanForm): void {
     savePlan({
       id: form.id === "" ? undefined : form.id,
       propertyId: data.property.id,
-      serviceId: form.serviceId,
+      serviceId: kept?.serviceId ?? form.serviceId,
       crewId: form.crewId === "" ? null : form.crewId,
       everyWeeks,
       weekday: Number(form.weekday),
@@ -494,7 +510,7 @@ function visitsNote(data: PropertyData): string {
 
     <Dialog e:if={data.canPlan} open={ui.plan.open} title={ui.plan.id === "" ? "New Plan" : "Edit Plan"} size="lg">
       <form class="work-jobs-property-form" novalidate onsubmit={() => onSavePlan(data, ui.plan)}>
-        <Field label="Service" error={errorOf(ui.plan, "service")}>
+        <Field label="Service" error={errorOf(ui.plan, "service")} disabled={serviceFixed(data, ui.plan)}>
           <NativeSelect
             name="serviceId"
             value={ui.plan.serviceId}

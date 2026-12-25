@@ -4,7 +4,7 @@ import { recordCrew } from "./crews";
 import { markInvoiced } from "./invoicing";
 import { addJobNote, crewDayClients, listJobNotes, recordCancel, recordFinish, recordJob, recordNote, recordStart } from "./jobs";
 import { liveJobs } from "./live";
-import { Crew, JobStatus, Property, Service, WorkJobsAction, addDays, formatDateTime, localDay } from "./models";
+import { Crew, JobStatus, PlanRow, Property, Service, WorkJobsAction, addDays, formatDateTime, localDay } from "./models";
 import boardLoad from "./pages/board";
 import { Board, boardQuery } from "./pages/board/template";
 import crewsLoad from "./pages/crews";
@@ -19,7 +19,7 @@ import plansLoad from "./pages/plans";
 import { Plans } from "./pages/plans/template";
 import propertiesLoad from "./pages/properties";
 import { Properties } from "./pages/properties/template";
-import propertyLoad from "./pages/property";
+import propertyLoad, { PropertyData } from "./pages/property";
 import { Property as PropertyPage } from "./pages/property/template";
 import servicesLoad from "./pages/services";
 import { Services } from "./pages/services/template";
@@ -112,6 +112,43 @@ function links(page: string): string[] {
 /* A page without the comments the renderer leaves between pieces of text. */
 function clean(page: string): string {
   return page.replace(/<!--.*?-->/g, "");
+}
+
+/* A page's select of a name, from its opening tag to its closing one. */
+function selectOf(page: string, name: string): string {
+  return page.match(new RegExp(`<select[^>]*name=['"]${name}['"][\\s\\S]*?</select>`))?.[0] ?? "";
+}
+
+/* What the property page keeps for itself once a plan's Edit is pressed,
+   or with no plan once Add plan is. The page makes it on a click, which a
+   render has none of, so the test hands the page the state the click
+   leaves. */
+function planOpen(plan: PlanRow | null): object {
+  return {
+    editing: false,
+    plan: {
+      open: true,
+      id: plan?.id ?? "",
+      serviceId: plan?.serviceId ?? "",
+      everyWeeks: String(plan?.everyWeeks ?? 1),
+      weekday: String(plan?.weekday ?? 1),
+      from: "",
+      to: "",
+      crewId: plan?.crewId ?? "",
+      startsOn: plan?.startsOn ?? DAY,
+      endsOn: plan?.endsOn ?? "",
+      price: "",
+      saving: false,
+      error: "",
+      errorField: "",
+    },
+    asking: "",
+    askOpen: false,
+    askPlan: null,
+    askError: "",
+    askSaving: false,
+    notice: "",
+  };
 }
 
 /* A day of work: two crews, a property of each customer, and jobs on DAY
@@ -760,6 +797,43 @@ test("pages", () => {
 
     equal([priced.plans[0].priceCents, priced.canManage, priced.canPlan], [6500, false, false]);
     assert(pricedPage.includes("$65.00") && !pricedPage.includes("Add plan"), "prices and no form");
+  });
+
+  test("the form of a stored plan draws its service disabled without Bill, and a new plan's service enabled", () => {
+    asOffice();
+
+    const made = work();
+
+    service("Edging", 2000);
+    recordPlan({ propertyId: made.home.id, serviceId: made.mowing.id, crewId: made.north.id, startsOn: DAY }, DAY);
+
+    // Whether the form's service is disabled, how many services it offers
+    // after "Choose a service", and the one it has chosen.
+    const drawn = (data: PropertyData, plan: PlanRow | null) => {
+      const attrs = { data, links: LINKS, ui: planOpen(plan) };
+      const select = selectOf(clean(new PropertyPage(attrs as never).toHtml()), "serviceId");
+      const tag = select.slice(0, select.indexOf(">") + 1);
+
+      return [
+        / disabled[ =>]/.test(tag),
+        select.split("<option ").length - 2,
+        select.match(/<option value='([^']*)' selected/)?.[1] ?? "",
+      ];
+    };
+
+    const office = propertyLoad(request({ id: made.home.id }), RESPONSE);
+
+    equal([office.canPlan, office.canBill, office.services.length], [true, false, 2]);
+    equal(drawn(office, null), [false, 2, ""]);
+    equal(drawn(office, office.plans[0]), [true, 2, made.mowing.id]);
+
+    allowOnly([...OFFICE, WorkJobsAction.Bill]);
+
+    const billing = propertyLoad(request({ id: made.home.id }), RESPONSE);
+
+    equal([billing.canPlan, billing.canBill], [true, true]);
+    equal(drawn(billing, null), [false, 2, ""]);
+    equal(drawn(billing, billing.plans[0]), [false, 2, made.mowing.id]);
   });
 
   test("the plans page lists each plan with its next visit, by status", () => {
