@@ -1,10 +1,18 @@
+![The schedule board for one day: a column of jobs not yet scheduled, and a column for each crew with its jobs in time order, each with the address, customer, service and state.](.github/work-jobs.png)
+
 # @elements/work-jobs
 
 Jobs at customers' properties for a field services company: a price list,
 crews, recurring plans, a live schedule board, a crew's day on a phone, and
 finished jobs turned into invoice lines. Money is an integer number of cents.
 
-Its page: https://elements.dev/packages/@elements/work-jobs
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/work-jobs
+```
+
+Or tell your agent to add `@elements/work-jobs` to your app.
 
 A customer is a row of another package: this package stores the customer's id
 as `clientId`. A job is one visit to a property. A time window is two numbers
